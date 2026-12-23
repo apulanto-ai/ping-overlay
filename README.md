@@ -25,9 +25,13 @@
 
 ## Wozu das Ganze?
 
-Im Zug lädt eine Seite nicht. Liegt es an der Seite, am Programm oder steckt der Zug gerade im Funkloch?
+Du sitzt im Zug, und die Seite lädt. Und lädt. Liegt es an der Seite, am Programm oder steckt der Zug mal wieder im Funkloch? Du lädst neu, wartest, lädst noch einmal neu, und drei Kilometer später kommt plötzlich alles auf einmal.
 
-Ping-Overlay beantwortet das, ohne dass du etwas öffnen musst. Es misst im Hintergrund jede Sekunde die Antwortzeit ins Internet und zeigt sie **über deinen Fenstern** an: als kleine Anzeige mit Zahl und Verlauf oder als schmalen Farbstreifen am Bildschirmrand.
+Oder du bist im Hotel und hast wieder das Zimmer in der letzten WLAN-Ecke erwischt. Der Laptop behauptet, er sei verbunden. In der Videokonferenz stehen trotzdem alle still, und du fragst dich, ob sie dich noch hören oder ob du seit zwei Minuten mit dir selbst redest. Im Café, auf dem Campingplatz und am Handy-Hotspot geht es genauso weiter.
+
+Am meisten nervt dabei das Raten. Warten oder neu laden? Die große Mail jetzt noch schnell abschicken oder lieber nach dem Tunnel?
+
+**Ping-Overlay nimmt dir das Raten ab.** Es misst im Hintergrund jede Sekunde die Antwortzeit ins Internet und zeigt sie über deinen Fenstern an: als kleine Anzeige mit Zahl und Verlauf oder als schmalen Farbstreifen am Bildschirmrand. Grün heißt, das Netz ist da. Rot heißt, du kannst in Ruhe aus dem Fenster schauen.
 
 <table>
   <tr>
@@ -61,36 +65,25 @@ Zeigt den mittleren Ping, die letzten 30 Messungen als Balken und den Paketverlu
   </tr>
 </table>
 
-- Frei verschiebbar und am Rand stufenlos von 60 bis 400 % ziehbar
-- Deckkraft einstellbar, auf Wunsch durchklickbar
+Du kannst es frei verschieben, am Rand größer oder kleiner ziehen und auf Wunsch Klicks durchlassen.
 
 ### Der Streifen
 
-Wer keine Zahl braucht, nimmt nur die Farbe. Der Streifen ist anfangs 6 Pixel breit, liegt am Bildschirmrand und lässt jeden Klick an das Programm darunter durch.
+Wer keine Zahl braucht, nimmt nur die Farbe. Der Streifen liegt rechts, links oder oben am Bildschirmrand und lässt jeden Klick an das Programm darunter durch.
 
 <p align="center"><img src="docs/bilder/streifen.svg" alt="Animation: Der Streifen wechselt weich von Grün über Gelb und Orange zu Rot und pulsiert im Funkloch" width="90%"></p>
 
-- Rechter, linker oder oberer Rand
-- 3, 6, 10 oder 16 Pixel breit, 20 bis 100 % Deckkraft
-- Pulsierendes Rot heißt Funkloch, ruhiges Rot heißt sehr langsam oder viel Verlust
+Pulsierendes Rot heißt Funkloch, ruhiges Rot heißt sehr langsam oder viel Verlust.
 
 ## Die Farben
 
-Die Farben gehen stufenlos ineinander über, es gibt keine harten Grenzen. Die Skala ist auf unterwegs ausgelegt: 130 ms sind dort normal und deshalb noch grün.
+Die Farben gehen stufenlos ineinander über. Die Skala ist auf unterwegs ausgelegt: 130 ms sind dort normal und deshalb noch grün.
 
 <p align="center"><img src="docs/bilder/farbskala.svg" alt="Farbskala: grün bis 150 ms, gelb um 280, orange um 500, rot ab 800 ms" width="90%"></p>
 
-**Die Skala lernt mit.** Auf einer sehr guten Leitung wären 120 ms schon ein deutlicher Einbruch, unterwegs sind sie normal. Deshalb lernt das Programm aus den letzten 5 Minuten, was gerade üblich ist, und verschiebt alle Farbgrenzen im selben Verhältnis:
+**Die Skala lernt mit.** Zu Hause wären 120 ms ein deutlicher Einbruch, unterwegs sind sie normal. Deshalb lernt das Programm aus den letzten 5 Minuten, was gerade üblich ist, und verschiebt alle Farbgrenzen im selben Verhältnis. Bei üblichen 20 ms endet Grün schon bei 60 ms, bei üblichen 130 ms erst bei 150 ms. Wer das nicht möchte, stellt die Skala fest ein.
 
-| Situation | Grün bis | Gelb um | Orange um | Rot ab |
-|---|---|---|---|---|
-| Unterwegs, um 130 ms | 150 ms | 280 ms | 500 ms | 800 ms |
-| Gutes Netz, um 60 ms | 99 ms | 185 ms | 330 ms | 528 ms |
-| Sehr gutes Netz, um 20 ms | 60 ms | 112 ms | 200 ms | 320 ms |
-
-Die Werte sind Beispiele. Maßstab ist der Ping, unter dem vier von fünf Messungen liegen; Grün reicht bis zum 1,5-Fachen davon, mindestens bis 60 und höchstens bis 150 ms. In der ersten Minute gilt die Skala aus dem Bild. In den Einstellungen lässt sie sich auch fest einstellen.
-
-**Ruhig statt nervös.** Mobiles Netz schwankt von Sekunde zu Sekunde. Zahl und Farbe folgen deshalb dem Median der letzten 15 Sekunden, einzelne Ausreißer ändern nichts. Ein Funkloch wird davon getrennt erkannt und ist nach etwa 5 Sekunden sichtbar. Der Zeitraum ist von 5 bis 60 Sekunden einstellbar.
+**Ruhig statt nervös.** Mobiles Netz schwankt von Sekunde zu Sekunde. Zahl und Farbe zeigen deshalb den mittleren Wert der letzten 15 Sekunden (einstellbar von 5 bis 60). Ein Funkloch wird getrennt erkannt und ist nach etwa 5 Sekunden sichtbar.
 
 ## Loslegen
 
@@ -151,16 +144,13 @@ flowchart LR
 | `ping_menu.py` | Menü und Einstellungsfenster, selbst gezeichnet |
 | `test_*.py` | 48 automatische Tests: `python -m unittest` |
 
-- **Nur Standardbibliothek:** tkinter für die Fenster, `ctypes` für die Windows-Funktionen.
-- **Kein `ping.exe`:** Gemessen wird direkt über die Windows-Funktion `IcmpSendEcho`, ohne Adminrechte.
+- **Schlank:** nur die Python-Standardbibliothek. Gemessen wird direkt über die Windows-Funktion `IcmpSendEcho`, ohne `ping.exe` und ohne Adminrechte.
 - **Sparsam:** Das Overlay brauchte im Test unter 1 % CPU und rund 34 MB RAM. Der Datenverbrauch liegt geschätzt bei 0,5 bis 1 MB pro Stunde.
-- **Stört nicht:** Die Fenster stehen nicht in der Taskleiste, und Klicks auf das Overlay nehmen deinem Programm den Tastaturfokus nicht weg.
+- **Stört nicht:** Overlay und Streifen stehen nicht in der Taskleiste, und Klicks auf das Overlay nehmen deinem Programm den Tastaturfokus nicht weg.
 
 ## Vibe Coding
 
-Dieses Projekt ist im Gespräch entstanden. **apulanto** hatte die Idee, traf die Entscheidungen und gab Rückmeldung aus der Benutzung. **Claude** (über Claude Code) schrieb den Code, die Tests und diese Seite.
-
-Fast jede Version war die Antwort auf eine Rückmeldung:
+Dieses Projekt ist im Gespräch entstanden. **apulanto** hatte die Idee, traf die Entscheidungen und gab Rückmeldung aus der Benutzung. **Claude** (über Claude Code) schrieb den Code, die Tests und diese Seite. Fast jede Version war die Antwort auf eine Rückmeldung:
 
 | Version | Anlass | Ergebnis |
 |---|---|---|
@@ -174,22 +164,17 @@ Fast jede Version war die Antwort auf eine Rückmeldung:
 | 1.0.7 | Bei sehr guten Werten sollen sich die Grenzen anpassen | Farbskala lernt, was gerade normal ist |
 | 1.0.8 | Das Menü soll professioneller und verständlicher werden | Kurzes Menü und eigenes Einstellungsfenster |
 
-**Was dabei half**
-
-- **Erst fragen, dann bauen:** Vor größeren Schritten klärte eine kurze Fragerunde Lage, Breite, Farben und Verhalten.
-- **Messen statt raten:** Für die ruhigere Anzeige wurde eine Minute echter Pings aufgezeichnet. Der Ping sprang ständig zwischen etwa 50 und 135 ms und damit über die damalige Grenze zwischen Grün und Gelb. Daraus entstanden der Median und die fließenden Farben.
-- **Am laufenden Programm prüfen:** Neben den automatischen Tests gab es echte Mausklicks, Screenshots und Farbmessungen am Bildschirm. So fiel auch der Fehler aus 1.0.3 auf.
+Am meisten half das Messen: Für die ruhigere Anzeige wurde eine Minute echter Pings aufgezeichnet. Der Wert sprang ständig zwischen etwa 50 und 135 ms und damit über die damalige Grenze zwischen Grün und Gelb. Daraus entstanden der mittlere Wert und die fließenden Farben.
 
 > [!NOTE]
 > Der Code stammt von einer KI und ist bisher nur auf einem Windows-11-Laptop getestet. Nutzung auf eigene Verantwortung.
 
 ## Grenzen
 
-- Über exklusivem Vollbild (manche Spiele), UAC-Abfragen und dem Sperrbildschirm ist nichts zu sehen.
-- Der Streifen erscheint nur auf dem Hauptbildschirm.
-- Manche WLANs blockieren Pings. Dann steht dort „keine Antwort“, obwohl Webseiten laden.
+- Über exklusivem Vollbild (manche Spiele), UAC-Abfragen und dem Sperrbildschirm ist nichts zu sehen. Der Streifen erscheint nur auf dem Hauptbildschirm.
+- Manche WLANs blockieren Pings, gern auch die im Hotel. Dann steht dort „keine Antwort“, obwohl Webseiten laden.
 - Bei aktivem VPN mit vollem Tunnel enthält der Wert den Umweg über den VPN-Server.
-- Bleibt das Netz länger schlechter, aber unter 150 ms, gilt das der dynamischen Farbskala nach ein bis zwei Minuten als normal.
+- Bleibt das Netz länger schlechter, aber unter 150 ms, gilt das der mitlernenden Farbskala nach ein bis zwei Minuten als normal.
 - Gemessen wird nur über IPv4.
 
 ## Lizenz
