@@ -90,6 +90,20 @@ class PositionTest(unittest.TestCase):
         self.assertEqual(pc.fit_position(-1000, 1000, 230, 44, self.ONE), (0, 820))
 
 
+class GroessenTest(unittest.TestCase):
+    MON = [(0, 0, 1920, 1080)]
+
+    def test_naechste_ecke_bleibt_stehen(self):
+        for start, want in [((10, 20), (10, 20)), ((1700, 20), (1500, 20)),
+                            ((10, 1000), (10, 960)), ((1700, 1000), (1500, 960))]:
+            got = pc.resize_position(*start, (200, 40), (400, 80), self.MON)
+            self.assertEqual(got, want)
+            self.assertEqual(pc.resize_position(*got, (400, 80), (200, 40), self.MON), start)
+
+    def test_bleibt_sichtbar(self):
+        self.assertEqual(pc.resize_position(800, 500, (200, 40), (1900, 80), self.MON), (20, 500))
+
+
 class SettingsTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -107,7 +121,7 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(pc.Settings.load(), pc.Settings())
 
     def test_speichern_und_laden(self):
-        s = pc.Settings(target="192.0.2.10", custom="heise.de", interval=5, opacity=70,
+        s = pc.Settings(target="192.0.2.10", custom="heise.de", interval=5, opacity=70, size=150,
                         click_through=True, x=-300, y=12)
         s.save()
         self.assertEqual(pc.Settings.load(), s)
@@ -120,7 +134,7 @@ class SettingsTest(unittest.TestCase):
         self.assertTrue(glob.glob(pc.Settings.path() + ".bak-*"))
 
     def test_unsinnige_werte(self):
-        self.write(json.dumps({"target": "a b", "interval": 0, "opacity": 3, "click_through": "ja",
+        self.write(json.dumps({"target": "a b", "interval": 0, "opacity": 3, "size": 9999, "click_through": "ja",
                                "x": "links", "y": 5, "fremd": 1}))
         self.assertEqual(pc.Settings.load(), pc.Settings())
 

@@ -298,7 +298,7 @@ class Overlay:
         self.root.report_callback_exception = lambda *exc: log_error(
             "".join(traceback.format_exception(*exc)))
         self.scale = self.root.winfo_fpixels("1i") / 96
-        self.w, self.h = self.px(WIDTH), self.px(HEIGHT)
+        self.w, self.h = self.zoom(WIDTH), self.zoom(HEIGHT)
         self.root.overrideredirect(True)
         self.root.configure(bg=BG)
         self.root.attributes("-topmost", True)
@@ -323,7 +323,12 @@ class Overlay:
         self.poll()
 
     def px(self, value):
+        """Maß an die Bildschirmskalierung anpassen (Menü, Dialog, Abstände)."""
         return round(value * self.scale)
+
+    def zoom(self, value):
+        """Wie px, zusätzlich mit der eingestellten Größe (alles im Overlay selbst)."""
+        return round(value * self.scale * self.cfg.size / 100)
 
     # ---- Fenster
     @property
@@ -345,6 +350,11 @@ class Overlay:
             corner = ctypes.c_int(2)                     # runde Ecken (Windows 11)
             DwmSetWindowAttribute(hwnd, 33, ctypes.byref(corner), 4)
 
+    def move(self, geometry):
+        self.root.geometry(geometry)
+        # Sofort ausführen: Nach Größenwechseln verschluckt tkinter sonst gelegentlich Aufträge.
+        self.root.update_idletasks()
+
     def place(self):
         """Gespeicherte Position anwenden, aber immer im sichtbaren Bereich bleiben."""
         x, y = self.cfg.x, self.cfg.y
@@ -352,8 +362,9 @@ class Overlay:
             x = self.root.winfo_screenwidth() - self.w - self.px(16)
             y = self.px(90)      # unter Fensterknöpfen, Tabs und Adresszeile maximierter Fenster
         x, y = pc.fit_position(x, y, self.w, self.h, monitor_rects())
-        if (x, y) != (self.root.winfo_x(), self.root.winfo_y()) or not self.root.winfo_ismapped():
-            self.root.geometry(f"{self.w}x{self.h}+{x}+{y}")
+        now = self.root.winfo_x(), self.root.winfo_y(), self.root.winfo_width(), self.root.winfo_height()
+        if (x, y, self.w, self.h) != now or not self.root.winfo_ismapped():
+            self.move(f"{self.w}x{self.h}+{x}+{y}")
 
     def keep_on_top(self):
         self.root.after(500, self.keep_on_top)
@@ -387,7 +398,7 @@ class Overlay:
 
     def _drag_move(self, event):
         if self._drag:
-            self.root.geometry(f"+{event.x_root - self._drag[0]}+{event.y_root - self._drag[1]}")
+            self.move(f"+{event.x_root - self._drag[0]}+{event.y_root - self._drag[1]}")
 
     def _drag_end(self, _event):
         if not self._drag:
@@ -446,7 +457,7 @@ class Overlay:
         if state == self._drawn or self.hidden:
             return
         self._drawn = state
-        c, px = self.canvas, self.px
+        c, px = self.canvas, self.zoom
         c.delete("all")
         c.create_rectangle(0, 0, self.w - 1, self.h - 1, outline=FRAME)
         # Als Zeichen statt create_oval, weil nur Text geglättet wird
@@ -514,6 +525,13 @@ class Overlay:
             sub.add_radiobutton(label=f"{value} %", value=value, variable=chosen,
                                 command=lambda v=value: self.set_opacity(v))
         menu.add_cascade(label=f"Deckkraft: {self.cfg.opacity} %", menu=sub)
+
+        sub = tk.Menu(menu, **style)
+        chosen = var(tk.IntVar, self.cfg.size)
+        for value in pc.SIZES:
+            sub.add_radiobutton(label=f"{value} %", value=value, variable=chosen,
+                                command=lambda v=value: self.set_size(v))
+        menu.add_cascade(label=f"Größe: {self.cfg.size} %", menu=sub)
         menu.add_separator()
 
         needs_tray = "normal" if self.tray.ok else "disabled"
@@ -573,6 +591,19 @@ class Overlay:
         self.cfg.opacity = value
         self.root.attributes("-alpha", value / 100)
         self.apply_style()
+        self.save()
+
+    def set_size(self, value):
+        old = self.w, self.h
+        self.cfg.size = value
+        self.w, self.h = self.zoom(WIDTH), self.zoom(HEIGHT)
+        if self.cfg.x is not None and self.cfg.y is not None:
+            self.cfg.x, self.cfg.y = pc.resize_position(self.cfg.x, self.cfg.y, old, (self.w, self.h),
+                                                        monitor_rects())
+        self.canvas.configure(width=self.w, height=self.h)
+        self._drawn = None
+        self.place()
+        self.draw()
         self.save()
 
     def toggle_click_through(self):

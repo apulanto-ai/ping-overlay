@@ -16,6 +16,7 @@ WINDOW = 30              # so viele Messungen zählen für Verlust und Balken
 DEFAULT_TARGET = "1.1.1.1"
 INTERVALS = (1, 2, 5)
 OPACITIES = (100, 85, 70, 55)
+SIZES = (75, 100, 125, 150, 200)      # Größe des Overlays in Prozent
 
 # Status einer Messung
 OK, NO_REPLY, NO_NET, NO_NAME = "ok", "timeout", "nonet", "noname"
@@ -222,6 +223,7 @@ class Settings:
     custom: str = ""             # zuletzt eingegebene eigene Adresse
     interval: int = 1
     opacity: int = 85
+    size: int = 100
     click_through: bool = False
     x: int | None = None         # None = Standardposition oben rechts
     y: int | None = None
@@ -259,6 +261,8 @@ class Settings:
             s.interval = int(raw["interval"])
         if raw.get("opacity") in OPACITIES:
             s.opacity = int(raw["opacity"])
+        if raw.get("size") in SIZES:
+            s.size = int(raw["size"])
         s.click_through = raw.get("click_through") is True
         x, y = raw.get("x"), raw.get("y")
         if type(x) is int and type(y) is int:
@@ -275,13 +279,8 @@ class Settings:
 
 
 # ---------------------------------------------------------------- Position
-def fit_position(x, y, w, h, monitors):
-    """Fenster vollständig in den Monitor schieben, der seiner Mitte am nächsten ist.
-
-    monitors: Liste von (links, oben, rechts, unten).
-    """
-    if not monitors:
-        return x, y
+def nearest_monitor(x, y, w, h, monitors):
+    """Monitor (links, oben, rechts, unten), der der Fenstermitte am nächsten ist."""
     cx, cy = x + w / 2, y + h / 2
 
     def distance(m):
@@ -289,5 +288,25 @@ def fit_position(x, y, w, h, monitors):
         dy = max(m[1] - cy, 0, cy - m[3])
         return dx * dx + dy * dy
 
-    left, top, right, bottom = min(monitors, key=distance)
+    return min(monitors, key=distance)
+
+
+def fit_position(x, y, w, h, monitors):
+    """Fenster vollständig in den nächstgelegenen Monitor schieben."""
+    if not monitors:
+        return x, y
+    left, top, right, bottom = nearest_monitor(x, y, w, h, monitors)
     return max(left, min(x, right - w)), max(top, min(y, bottom - h))
+
+
+def resize_position(x, y, old, new, monitors):
+    """Neue Position beim Ändern der Größe: die Ecke, die dem Bildschirmrand näher ist, bleibt stehen."""
+    if not monitors:
+        return x, y
+    (w, h), (w2, h2) = old, new
+    left, top, right, bottom = nearest_monitor(x, y, w, h, monitors)
+    if x + w / 2 > (left + right) / 2:
+        x += w - w2
+    if y + h / 2 > (top + bottom) / 2:
+        y += h - h2
+    return fit_position(x, y, w2, h2, monitors)

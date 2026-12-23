@@ -13,6 +13,7 @@ Doppelklick auf `Ping Overlay.pyw`. Nötig ist nur Python 3.14 mit tkinter, kein
 ## Bedienung
 - Mit der linken Maustaste verschieben, Rechtsklick öffnet das Menü.
 - Das Tray-Symbol (farbiger Punkt neben der Uhr, eventuell unter `^`) öffnet dasselbe Menü.
+- **Größe:** im Menü 75, 100, 125, 150 oder 200 %. Die Ecke, die dem Bildschirmrand am nächsten ist, bleibt stehen.
 - **Durchklickbar** und **Ausblenden** schaltest du über das Tray-Symbol zurück. Ein zweiter Doppelklick auf die Datei blendet das Overlay ebenfalls wieder ein.
 - **Mit Windows starten** ist anfangs aus. Wird der Ordner verschoben, danach einmal neu anhaken.
 
