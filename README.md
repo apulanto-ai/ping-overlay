@@ -1,32 +1,170 @@
-# Ping-Overlay
+<p align="center">
+  <img src="docs/bilder/banner.svg" alt="Ping-Overlay: Zeigt auf einen Blick, ob gerade das Netz hängt" width="100%">
+</p>
 
-Kleines Windows-Overlay, das in jedem Programm den aktuellen Ping in ms zeigt. Gedacht für unterwegs mit schlechtem Netz.
+<p align="center">
+  <img src="https://img.shields.io/badge/Windows-11-0078D4" alt="Windows 11">
+  <img src="https://img.shields.io/badge/Python-3.14-3776AB?logo=python&logoColor=white" alt="Python 3.14">
+  <img src="https://img.shields.io/badge/Zusatzpakete-keine-2EA66A" alt="Keine Zusatzpakete">
+  <img src="https://img.shields.io/badge/Adminrechte-nicht_nötig-2EA66A" alt="Keine Adminrechte nötig">
+  <img src="https://img.shields.io/badge/Vibe_Coded-mit_Claude_Code-D97757" alt="Vibe Coded mit Claude Code">
+</p>
 
-## Start
-Doppelklick auf `Ping Overlay.pyw`. Nötig ist nur Python 3.14 mit tkinter, keine weiteren Pakete, keine Adminrechte.
+<p align="center">
+  <a href="#wozu-das-ganze">Zweck</a> ·
+  <a href="#zwei-anzeigen">Anzeigen</a> ·
+  <a href="#die-farben">Farben</a> ·
+  <a href="#loslegen">Loslegen</a> ·
+  <a href="#bedienung">Bedienung</a> ·
+  <a href="#technik">Technik</a> ·
+  <a href="#vibe-coding">Vibe Coding</a> ·
+  <a href="#grenzen">Grenzen</a>
+</p>
 
-## Anzeige
-- **Zahl und Punkt:** mittlerer Ping (Median) der letzten 15 Sekunden. Der Zeitraum ist im Menü unter **Beruhigung** einstellbar (5, 15, 30, 60 s).
-- **Farbe:** stufenlos von Grün (bis 150 ms) über Gelb (um 280) und Orange (um 500) bis Rot (ab 800).
-- **Balken:** jeder einzelne der letzten 30 Pings, neuester rechts. Ein roter Balken in voller Höhe ist ein verlorener Ping.
-- **„keine Antwort“:** zwei Pings in Folge verloren, erkannt nach etwa 5 s. **„kein Netz“:** Windows hat keine Verbindung.
+---
 
-## Streifen
-Im Menü unter **Anzeige** wählbar: Overlay, Streifen oder beides. Der Streifen liegt am Rand des Hauptbildschirms (bis zur Taskleiste) und zeigt die Ampelfarbe.
-- Er hat dieselbe beruhigte, weich überblendete Farbe wie der Punkt im Overlay.
-- Langsam pulsierendes Rot heißt: keine Antwort oder kein Netz. Ruhiges Rot heißt: sehr langsam oder viel Verlust.
-- Er ist immer durchklickbar. Rand, Breite und Deckkraft stellst du im Menü unter **Streifen** ein, das Menü öffnet das Tray-Symbol.
+## Wozu das Ganze?
+
+Im Zug lädt eine Seite nicht. Liegt es an der Seite, am Programm oder steckt der Zug gerade im Funkloch?
+
+Ping-Overlay beantwortet das, ohne dass du etwas öffnen musst. Es misst im Hintergrund jede Sekunde die Antwortzeit ins Internet und zeigt sie **über deinen Fenstern** an: als kleine Anzeige mit Zahl und Verlauf oder als schmalen Farbstreifen am Bildschirmrand.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/bilder/szene-gut.png" alt="Desktop mit grünem Streifen am rechten Rand und Overlay mit 66 ms"></td>
+    <td width="50%"><img src="docs/bilder/szene-funkloch.png" alt="Desktop mit rotem Streifen am rechten Rand und Overlay mit der Meldung keine Antwort"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Alles gut:</b> Streifen und Overlay sind grün</td>
+    <td align="center"><b>Funkloch:</b> beides wird rot, der Streifen pulsiert</td>
+  </tr>
+</table>
+
+<p align="center"><sub>Echte Aufnahmen des Programms mit Beispielwerten vor einer gezeichneten Kulisse.</sub></p>
+
+## Zwei Anzeigen
+
+Beide lassen sich einzeln oder zusammen verwenden.
+
+### Das Overlay
+
+Zeigt den mittleren Ping, die letzten 30 Messungen als Balken und den Paketverlust. Ein roter Balken in voller Höhe ist ein verlorener Ping.
+
+<table>
+  <tr>
+    <td><img src="docs/bilder/zustand-gut.png" alt="Overlay grün, 66 ms, 0 % Verlust"></td>
+    <td><img src="docs/bilder/zustand-mittel.png" alt="Overlay gelb, 285 ms"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/bilder/zustand-langsam.png" alt="Overlay orange, 580 ms, 10 % Verlust"></td>
+    <td><img src="docs/bilder/zustand-funkloch.png" alt="Overlay rot, keine Antwort, 20 % Verlust"></td>
+  </tr>
+</table>
+
+- Frei verschiebbar und am Rand stufenlos von 60 bis 400 % ziehbar
+- Deckkraft einstellbar, auf Wunsch durchklickbar
+
+### Der Streifen
+
+Wer keine Zahl braucht, nimmt nur die Farbe. Der Streifen ist anfangs 6 Pixel breit, liegt am Bildschirmrand und lässt jeden Klick an das Programm darunter durch.
+
+<p align="center"><img src="docs/bilder/streifen.svg" alt="Animation: Der Streifen wechselt weich von Grün über Gelb und Orange zu Rot und pulsiert im Funkloch" width="90%"></p>
+
+- Rechter, linker oder oberer Rand
+- 3, 6, 10 oder 16 Pixel breit, 20 bis 100 % Deckkraft
+- Pulsierendes Rot heißt Funkloch, ruhiges Rot heißt sehr langsam oder viel Verlust
+
+## Die Farben
+
+Die Farben gehen stufenlos ineinander über, es gibt keine harten Grenzen. Die Skala ist auf unterwegs ausgelegt: 130 ms sind dort normal und deshalb noch grün.
+
+<p align="center"><img src="docs/bilder/farbskala.svg" alt="Farbskala: grün bis 150 ms, gelb um 280, orange um 500, rot ab 800 ms" width="90%"></p>
+
+**Ruhig statt nervös.** Mobiles Netz schwankt von Sekunde zu Sekunde. Zahl und Farbe folgen deshalb dem Median der letzten 15 Sekunden, einzelne Ausreißer ändern nichts. Ein Funkloch wird davon getrennt erkannt und ist nach etwa 5 Sekunden sichtbar. Der Zeitraum ist von 5 bis 60 Sekunden einstellbar.
+
+## Loslegen
+
+**Voraussetzung:** Windows 11 und Python mit tkinter (getestet mit 3.14). Weitere Pakete sind nicht nötig.
+
+```powershell
+git clone https://github.com/apulanto-ai/ping-overlay.git
+```
+
+Danach im Ordner `Ping Overlay.pyw` doppelklicken. Neben der Uhr erscheint ein farbiger Punkt, eventuell unter `^`.
+
+> [!TIP]
+> Zieh den Punkt aus dem `^`-Bereich heraus. Wenn nur der Streifen sichtbar ist, kommst du über ihn ins Menü.
 
 ## Bedienung
-- Mit der linken Maustaste verschieben, Rechtsklick öffnet das Menü.
-- Das Tray-Symbol (farbiger Punkt neben der Uhr, eventuell unter `^`) öffnet dasselbe Menü.
-- **Größe:** stufenlos am Rand oder an einer Ecke ziehen (60 bis 400 %, das Seitenverhältnis bleibt). Feste Stufen gibt es im Menü.
-- **Overlay durchklickbar** und **Anzeige ausblenden** schaltest du über das Tray-Symbol zurück. Ein zweiter Doppelklick auf die Datei blendet das Overlay ebenfalls wieder ein.
-- **Mit Windows starten** ist anfangs aus. Wird der Ordner verschoben, danach einmal neu anhaken.
 
-## Gut zu wissen
-- Bei aktivem VPN mit vollem Tunnel enthält der Wert den Umweg über den VPN-Server.
+<table>
+  <tr>
+    <td width="50%"><img src="docs/bilder/menue.png" alt="Menü mit Anzeige, Ziel, Intervall, Beruhigung, Streifen und Overlay-Einstellungen"></td>
+    <td valign="top">
+      <b>Verschieben:</b> in der Mitte anfassen und ziehen<br><br>
+      <b>Größe ändern:</b> am Rand oder an einer Ecke ziehen<br><br>
+      <b>Menü öffnen:</b> Rechtsklick auf das Overlay oder Klick auf den Punkt neben der Uhr<br><br>
+      <b>Anzeige:</b> Overlay, Streifen oder beides<br><br>
+      <b>Ziel:</b> 1.1.1.1, 8.8.8.8 oder eine eigene Adresse<br><br>
+      <b>Beruhigung:</b> 5, 15, 30 oder 60 Sekunden<br><br>
+      <b>Mit Windows starten:</b> anfangs aus. Wird der Ordner verschoben, danach neu anhaken
+    </td>
+  </tr>
+</table>
+
+Ein zweiter Doppelklick auf die Datei blendet eine ausgeblendete Anzeige wieder ein. Einstellungen und ein Fehlerprotokoll liegen in `%APPDATA%\PingOverlay\`.
+
+## Technik
+
+```mermaid
+flowchart LR
+    A["Pinger-Thread<br>1 Ping pro Sekunde"] -->|Queue| B["Verlauf<br>Median, Verlust, Funkloch"]
+    B --> C["Overlay<br>Zahl und Balken"]
+    B --> D["Streifen<br>nur Farbe"]
+    B --> E["Tray-Symbol<br>eigener Thread"]
+```
+
+| Datei | Inhalt |
+|---|---|
+| `Ping Overlay.pyw` | Starter ohne Konsolenfenster |
+| `ping_core.py` | Ping, Statistik, Farbskala, Einstellungen; ohne Oberfläche |
+| `ping_overlay.py` | Overlay, Streifen, Menü, Tray-Symbol |
+| `test_ping_core.py` | 36 automatische Tests: `python -m unittest` |
+
+- **Nur Standardbibliothek:** tkinter für die Fenster, `ctypes` für die Windows-Funktionen.
+- **Kein `ping.exe`:** Gemessen wird direkt über die Windows-Funktion `IcmpSendEcho`, ohne Adminrechte.
+- **Sparsam:** Das Overlay brauchte im Test unter 1 % CPU und rund 34 MB RAM. Der Datenverbrauch liegt geschätzt bei 0,5 bis 1 MB pro Stunde.
+- **Stört nicht:** Die Fenster stehen nicht in der Taskleiste, und Klicks auf das Overlay nehmen deinem Programm den Tastaturfokus nicht weg.
+
+## Vibe Coding
+
+Dieses Projekt ist im Gespräch entstanden. **apulanto** hatte die Idee, traf die Entscheidungen und gab Rückmeldung aus der Benutzung. **Claude** (über Claude Code) schrieb den Code, die Tests und diese Seite.
+
+Fast jede Version war die Antwort auf eine Rückmeldung:
+
+| Version | Anlass | Ergebnis |
+|---|---|---|
+| 1.0 | Der Ping soll überall in Windows sichtbar sein | Overlay mit Zahl, Verlauf und Verlust |
+| 1.0.1 | Die Größe soll einstellbar sein | Größenstufen im Menü |
+| 1.0.2 | Lieber stufenlos am Rand ziehen | Ziehen an allen Rändern und Ecken |
+| 1.0.3 | Beim Neustart war das Fenster unsichtbar | Fehler bei 100 % Deckkraft behoben |
+| 1.0.4 | Ein ganz anderer Modus, nur mit Ampelfarben | Streifen am Bildschirmrand |
+| 1.0.5 | Insgesamt zu unruhig | Median und fließende Farben |
+| 1.0.6 | 130 ms sollen noch grün sein | Farbskala verschoben |
+
+**Was dabei half**
+
+- **Erst fragen, dann bauen:** Vor größeren Schritten klärte eine kurze Fragerunde Lage, Breite, Farben und Verhalten.
+- **Messen statt raten:** Für die ruhigere Anzeige wurde eine Minute echter Pings aufgezeichnet. Der Ping sprang ständig zwischen etwa 50 und 135 ms und damit über die damalige Grenze zwischen Grün und Gelb. Daraus entstanden der Median und die fließenden Farben.
+- **Am laufenden Programm prüfen:** Neben den automatischen Tests gab es echte Mausklicks, Screenshots und Farbmessungen am Bildschirm. So fiel auch der Fehler aus 1.0.3 auf.
+
+> [!NOTE]
+> Der Code stammt von einer KI und ist bisher nur auf einem Windows-11-Laptop getestet. Nutzung auf eigene Verantwortung.
+
+## Grenzen
+
+- Über exklusivem Vollbild (manche Spiele), UAC-Abfragen und dem Sperrbildschirm ist nichts zu sehen.
+- Der Streifen erscheint nur auf dem Hauptbildschirm.
 - Manche WLANs blockieren Pings. Dann steht dort „keine Antwort“, obwohl Webseiten laden.
-- Über exklusivem Vollbild (manche Spiele), UAC-Abfragen und dem Sperrbildschirm ist das Overlay nicht sichtbar.
-- Datenverbrauch: grob 0,5 bis 1 MB pro Stunde bei einem Ping pro Sekunde.
-- Einstellungen und Fehlerprotokoll liegen in `%APPDATA%\PingOverlay\`.
+- Bei aktivem VPN mit vollem Tunnel enthält der Wert den Umweg über den VPN-Server.
+- Gemessen wird nur über IPv4.
