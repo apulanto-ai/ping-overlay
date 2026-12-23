@@ -39,7 +39,7 @@ class HistoryTest(unittest.TestCase):
 
     def test_fenster_ist_begrenzt(self):
         h = self.fill([None] * 5 + [50] * pc.WINDOW)
-        self.assertEqual(len(h.samples), pc.WINDOW)
+        self.assertEqual(len(h.recent), pc.WINDOW)
         self.assertEqual(h.loss(), 0)
 
     def test_standby_leert_verlauf(self):
@@ -59,6 +59,65 @@ class AnzeigeTest(unittest.TestCase):
         self.assertEqual(pc.loss_text(0.4), "Verlust 1 %")
         self.assertEqual(pc.loss_text(100 / 30), "Verlust 3 %")
         self.assertEqual(pc.loss_text(100), "Verlust 100 %")
+
+
+class BeruhigungTest(unittest.TestCase):
+    def calm(self, values, seconds=15, waiting=False, step=1.0):
+        h = pc.History()
+        for i, v in enumerate(values):
+            h.add(sample(v, i * step), max_gap=99)
+        return h.calm(seconds, waiting)
+
+    def test_leer(self):
+        self.assertEqual(self.calm([]), ("idle", None, None))
+
+    def test_ausreisser_zaehlen_nicht(self):
+        self.assertEqual(self.calm([50] * 10 + [2500]), ("ok", 50, 50))
+        self.assertEqual(self.calm([50] * 10 + [None]), ("ok", 50, 50))
+        self.assertEqual(self.calm([50] * 10, waiting=True), ("ok", 50, 50))
+
+    def test_zeitraum(self):
+        values = [50] * 30 + [300] * 9
+        self.assertEqual(self.calm(values, 15)[1], 300)      # 9 von 16 sind langsam
+        self.assertEqual(self.calm(values, 30)[1], 50)
+        self.assertEqual(self.calm([50, 60, 300], 5, step=9.0)[1], 60)     # mindestens 3 Messungen
+
+    def test_funkloch(self):
+        self.assertEqual(self.calm([None])[0], "dead")
+        self.assertEqual(self.calm([50] * 9 + [None, None])[0], "dead")
+        self.assertEqual(self.calm([50] * 9 + [None], waiting=True)[0], "dead")
+        self.assertEqual(self.calm([50] * 9 + [None, None, 60])[0], "dead")
+        # danach zählen nur die neuen Werte
+        self.assertEqual(self.calm([50] * 9 + [None, None, 200, 210]), ("ok", 210, 210))
+
+    def test_viel_verlust_ist_rot_aber_kein_funkloch(self):
+        state, ms, color = self.calm([50, None] * 8 + [50, None])
+        self.assertEqual((state, ms), ("ok", 50))
+        self.assertGreaterEqual(color, 500)
+
+    def test_farbverlauf(self):
+        self.assertEqual(pc.gradient(0), pc.GRADIENT[0][1])
+        self.assertEqual(pc.gradient(130), pc.GRADIENT[1][1])
+        self.assertEqual(pc.gradient(5000), pc.GRADIENT[-1][1])
+        for ms in range(1, 700):                              # nirgends ein Sprung
+            step = max(abs(a - b) for a, b in zip(pc.gradient(ms), pc.gradient(ms + 1)))
+            self.assertLessEqual(step, 5, ms)
+
+    def test_zahl_wackelt_nicht(self):
+        self.assertEqual(pc.steady(None, 135), 135)
+        self.assertEqual(pc.steady(135, 131), 135)
+        self.assertEqual(pc.steady(135, 128), 128)
+        self.assertEqual(pc.steady(20, 22), 20)
+        self.assertEqual(pc.steady(20, 23), 23)
+
+    def test_ueberblenden(self):
+        c = (0, 0, 0)
+        for _ in range(21):
+            c = pc.fade(c, (200, 100, 0), 0.1)
+        self.assertGreater(c[0], 185)
+        for _ in range(40):
+            c = pc.fade(c, (200, 100, 0), 0.1)
+        self.assertEqual(c, (200, 100, 0))
 
 
 class ZielTest(unittest.TestCase):
@@ -128,14 +187,6 @@ class ZiehenTest(unittest.TestCase):
 
 
 class StreifenTest(unittest.TestCase):
-    def test_beruhigte_farbe(self):
-        for values, want in [([], "idle"), ([50], "good"), ([None], "dead"),
-                             ([50, 50, 900], "good"), ([50, 50, None], "good"),    # ein Ausreißer
-                             ([50, 900, 900], "bad"), ([50, None, None], "dead"),
-                             ([None, None, 50], "dead"), ([None, 50, 50], "good"),
-                             ([50, 300, None], "slow"), ([None] * 9 + [50, 100, 120], "mid")]:
-            self.assertEqual(pc.calm_level(values), want, values)
-
     def test_lage(self):
         area = (0, 0, 1920, 1020)
         self.assertEqual(pc.strip_rect("right", 6, area), (1914, 0, 6, 1020))
@@ -160,7 +211,7 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(pc.Settings.load(), pc.Settings())
 
     def test_speichern_und_laden(self):
-        s = pc.Settings(target="192.0.2.10", custom="heise.de", interval=5, opacity=70, size=137.4, show="both",
+        s = pc.Settings(target="192.0.2.10", custom="heise.de", interval=5, opacity=70, size=137.4, smooth=30, show="both",
                         strip_side="left", strip_width=10, strip_opacity=40,
                         click_through=True, x=-300, y=12)
         s.save()
@@ -174,7 +225,7 @@ class SettingsTest(unittest.TestCase):
         self.assertTrue(glob.glob(pc.Settings.path() + ".bak-*"))
 
     def test_unsinnige_werte(self):
-        self.write(json.dumps({"target": "a b", "interval": 0, "opacity": 3, "size": 9999, "show": "alles", "strip_side": 1,
+        self.write(json.dumps({"target": "a b", "interval": 0, "opacity": 3, "size": 9999, "smooth": 7, "show": "alles", "strip_side": 1,
                                "strip_width": 500, "strip_opacity": [70], "click_through": "ja",
                                "x": "links", "y": 5, "fremd": 1}))
         self.assertEqual(pc.Settings.load(), pc.Settings())

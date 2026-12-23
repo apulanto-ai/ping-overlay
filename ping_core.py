@@ -16,6 +16,7 @@ TIMEOUT_MS = 3000        # im Zug kommen auch sehr späte Antworten vor
 WINDOW = 30              # so viele Messungen zählen für Verlust und Balken
 DEFAULT_TARGET = "1.1.1.1"
 INTERVALS = (1, 2, 5)
+SMOOTH = (5, 15, 30, 60)      # über so viele Sekunden werden Zahl und Farbe beruhigt
 OPACITIES = (100, 85, 70, 55)
 SIZES = (75, 100, 125, 150, 200)      # Schnellwahl der Größe im Menü, in Prozent
 SHOW = ("overlay", "strip", "both")   # was angezeigt wird
@@ -107,9 +108,9 @@ class Sample:
 
 
 class History:
-    """Die letzten WINDOW Messungen."""
+    """Die letzten Messungen; Verlust, Balken und Statistik nutzen davon die letzten WINDOW."""
 
-    def __init__(self, size=WINDOW):
+    def __init__(self, size=max(SMOOTH)):
         self.samples = deque(maxlen=size)
 
     def add(self, sample, max_gap):
@@ -125,17 +126,49 @@ class History:
     def last(self):
         return self.samples[-1] if self.samples else None
 
+    @property
+    def recent(self):
+        return list(self.samples)[-WINDOW:]
+
     def loss(self):
-        if not self.samples:
+        recent = self.recent
+        if not recent:
             return 0.0
-        return 100.0 * sum(s.ms is None for s in self.samples) / len(self.samples)
+        return 100.0 * sum(s.ms is None for s in recent) / len(recent)
 
     def stats(self):
         """(Durchschnitt, Min, Max) in ms oder None, wenn keine Antwort dabei ist."""
-        values = [s.ms for s in self.samples if s.ms is not None]
+        values = [s.ms for s in self.recent if s.ms is not None]
         if not values:
             return None
         return round(sum(values) / len(values)), min(values), max(values)
+
+    def calm(self, seconds, waiting=False):
+        """Beruhigter Zustand über die letzten `seconds`: (Zustand, ms für die Zahl, ms für die Farbe).
+
+        Zustand: "idle" (noch nichts), "dead" (Funkloch) oder "ok". waiting: Der laufende Ping ist
+        überfällig und zählt schon als verloren.
+        """
+        samples = list(self.samples)
+        values = [s.ms for s in samples] + ([None] if waiting else [])
+        if not values:
+            return "idle", None, None
+        # Funkloch: zwei verlorene in Folge. Erst die zweite Antwort danach beendet es.
+        if all(v is None for v in values) or values[-2:] == [None, None] \
+                or (values[-3:-1] == [None, None] and values[-1] is not None):
+            return "dead", None, None
+        # Zeitraum, mindestens 3 Messungen, aber nichts von vor dem letzten Funkloch
+        first = next((i for i, s in enumerate(samples) if s.t >= samples[-1].t - seconds), 0)
+        first = max(0, min(first, len(values) - 3))
+        for i in range(len(values) - 1, first, -1):
+            if values[i] is None and values[i - 1] is None:
+                first = i + 1
+                break
+        part = values[first:]
+        answered = sorted(v for v in part if v is not None)
+        # Median: einzelne Ausreißer zählen nicht. Für die Farbe gilt ein verlorener Ping als sehr langsam.
+        ranked = sorted(TIMEOUT_MS if v is None else v for v in part)
+        return "ok", answered[len(answered) // 2], ranked[len(ranked) // 2]
 
 
 def level(ms):
@@ -147,16 +180,32 @@ def level(ms):
     return "mid" if ms >= 80 else "good"
 
 
-def calm_level(values):
-    """Beruhigte Farbstufe für den Streifen: mittlerer Wert der letzten 3 Pings.
+GRADIENT = ((50, (0x3d, 0xdc, 0x84)), (130, (0xf5, 0xd5, 0x47)),
+            (320, (0xff, 0x9f, 0x43)), (600, (0xff, 0x4d, 0x4f)))      # ms, Farbe
 
-    values: ms oder None (verloren). Ergebnis zusätzlich "idle" (noch nichts) und "dead" (Funkloch).
-    """
-    recent = sorted(math.inf if v is None else v for v in values[-3:])
-    if not recent:
-        return "idle"
-    middle = recent[len(recent) // 2]
-    return "dead" if middle == math.inf else level(middle)
+
+def gradient(ms):
+    """Stufenlose Ampelfarbe (r, g, b), zwischen den Stützstellen logarithmisch gemischt."""
+    if ms <= GRADIENT[0][0]:
+        return GRADIENT[0][1]
+    for (a, low), (b, high) in zip(GRADIENT, GRADIENT[1:]):
+        if ms < b:
+            part = math.log(ms / a) / math.log(b / a)
+            return tuple(round(x + (y - x) * part) for x, y in zip(low, high))
+    return GRADIENT[-1][1]
+
+
+def steady(shown, ms):
+    """Angezeigte Zahl nur ändern, wenn der Unterschied nennenswert ist (5 %, mindestens 3 ms)."""
+    return shown if shown is not None and abs(ms - shown) < max(3, shown * 0.05) else ms
+
+
+def fade(current, target, dt, tau=0.7):
+    """Farbe ein Stück Richtung Ziel bewegen; nach etwa 3 * tau Sekunden ist sie praktisch da."""
+    if max(abs(a - b) for a, b in zip(current, target)) < 1:
+        return tuple(target)
+    part = 1 - math.exp(-dt / tau)
+    return tuple(a + (b - a) * part for a, b in zip(current, target))
 
 
 def loss_text(percent):
@@ -211,13 +260,14 @@ class Pinger(threading.Thread):
                     status, ms = self._ping(ip)
                 except OSError:
                     status, ms = NO_NET, None
-                self.pending_since = None
                 if ms is None and not is_ipv4(target):
                     ip = None      # Hostname beim nächsten Mal neu auflösen
             now = time.monotonic()
             # Lief während des Pings ein Standby, ist das Ergebnis wertlos.
             if now - start < TIMEOUT_MS / 1000 + 12:
                 self.results.put((gen, Sample(status, ms, now)))
+            # Erst nach dem Abliefern: So fehlt der Ping für die Anzeige nie einen Moment lang.
+            self.pending_since = None
             self._wake.wait(max(0.05, interval - (now - start)))
 
     @staticmethod
@@ -243,6 +293,7 @@ class Settings:
     opacity: int = 85
     size: float = 100            # Prozent, stufenlos
     click_through: bool = False
+    smooth: int = 15             # Sekunden
     show: str = "overlay"
     strip_side: str = "right"
     strip_width: int = 6
@@ -286,7 +337,7 @@ class Settings:
         size = raw.get("size")
         if type(size) in (int, float) and SIZE_MIN <= size <= SIZE_MAX:
             s.size = size
-        for name, allowed in (("show", SHOW), ("strip_side", STRIP_SIDES),
+        for name, allowed in (("smooth", SMOOTH), ("show", SHOW), ("strip_side", STRIP_SIDES),
                               ("strip_width", STRIP_WIDTHS), ("strip_opacity", STRIP_OPACITIES)):
             if raw.get(name) in allowed:
                 setattr(s, name, raw[name])

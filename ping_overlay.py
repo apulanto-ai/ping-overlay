@@ -27,8 +27,9 @@ SHOW_NAMES = {"overlay": "Overlay", "strip": "Streifen", "both": "Overlay und St
 SIDE_NAMES = {"right": "rechter Rand", "left": "linker Rand", "top": "oberer Rand"}
 CURSORS = {"": "", "n": "size_ns", "s": "size_ns", "e": "size_we", "w": "size_we",
            "nw": "size_nw_se", "se": "size_nw_se", "ne": "size_ne_sw", "sw": "size_ne_sw"}
-SLOW_HINT = 1.5                    # ab so vielen Sekunden Warten "> 1,5 s" zeigen
+OVERDUE = 1.5                      # ab so vielen Sekunden Warten gilt ein Ping als überfällig
 BG, FG, DIM, FRAME = "#15181d", "#e8eaed", "#8b929c", "#2c323a"
+IDLE_RGB, BAD_RGB = (0x6b, 0x72, 0x80), pc.GRADIENT[-1][1]
 COLORS = {"good": "#3ddc84", "mid": "#f5d547", "slow": "#ff9f43", "bad": "#ff4d4f", "idle": "#6b7280"}
 
 PRESETS = (("Internet – Cloudflare (1.1.1.1)", "1.1.1.1"),
@@ -158,6 +159,10 @@ def style_window(hwnd, click_through, percent):
     # Bei 100 % setzt tkinter keinen Alphawert, dann bliebe das Fenster unsichtbar.
     set_alpha(hwnd, percent)
     return True
+
+
+def hex_color(rgb):
+    return "#%02x%02x%02x" % tuple(round(v) for v in rgb)
 
 
 def cursor_pos():
@@ -324,7 +329,8 @@ class Strip:
 
     def __init__(self, root, cfg):
         self.cfg = cfg
-        self.level = "idle"
+        self.dead = False
+        self.color = COLORS["idle"]
         self.shown = False
         self._pulsing = False
         self.win = tk.Toplevel(root, bg=COLORS["idle"])
@@ -355,26 +361,27 @@ class Strip:
             win.geometry(f"{w}x{h}+{x}+{y}")
             win.update_idletasks()
         style_window(self.hwnd, True, self.cfg.strip_opacity)
-        if self.level != "dead":
+        if not self._pulsing:
             set_alpha(self.hwnd, self.cfg.strip_opacity)
         SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_KEEP)
 
-    def set_level(self, level):
-        if level != self.level:
-            self.level = level
-            self.win.configure(bg=COLORS["bad" if level == "dead" else level])
-            if self.shown:
-                set_alpha(self.hwnd, self.cfg.strip_opacity)
-        if level == "dead" and self.shown and not self._pulsing:
+    def set_state(self, color, dead):
+        if color != self.color:
+            self.color = color
+            self.win.configure(bg=color)
+        self.dead = dead
+        if dead and self.shown and not self._pulsing:
             self._pulsing = True
             self._pulse(time.monotonic())
 
     def _pulse(self, start):
         """Im Funkloch zwischen 30 und 100 % der eingestellten Deckkraft schwingen."""
-        if self.level != "dead" or not self.shown:
-            self._pulsing = False
-            return
         wave = 0.5 + 0.5 * math.cos((time.monotonic() - start) * 2 * math.pi / PULSE_SECONDS)
+        # Am Ende noch bis zur vollen Deckkraft ausschwingen, damit nichts springt
+        if not self.shown or (not self.dead and wave > 0.95):
+            self._pulsing = False
+            set_alpha(self.hwnd, self.cfg.strip_opacity)
+            return
         set_alpha(self.hwnd, self.cfg.strip_opacity * (0.3 + 0.7 * wave))
         self.win.after(50, self._pulse, start)
 
@@ -390,6 +397,9 @@ class Overlay:
         self.dialog = None
         self._drag = None               # beim Verschieben oder Ziehen: Zustand beim Anfassen
         self._drawn = None
+        self._pending = None            # Startzeit des laufenden Pings
+        self._shown_ms = None
+        self._rgb, self._faded = IDLE_RGB, time.monotonic()     # gerade gezeigte Farbe, letzter Schritt
 
         front = GetForegroundWindow()   # tkinter holt sich beim Anlegen des Fensters den Fokus
         self.root = tk.Tk()
@@ -563,6 +573,7 @@ class Overlay:
     # ---- Daten abholen
     def poll(self):
         self.root.after(100, self.poll)
+        self._pending = self.pinger.pending_since        # vor dem Abholen lesen, siehe waiting()
         while True:
             try:
                 generation, sample = self.pinger.results.get_nowait()
@@ -581,48 +592,61 @@ class Overlay:
                 self.set_hidden(False)
         self.draw()
 
+    def waiting(self):
+        """Ist der laufende Ping überfällig? Ein inzwischen abgeholtes Ergebnis zählt nicht doppelt."""
+        since, last = self._pending, self.history.last
+        return (since is not None and time.monotonic() - since > OVERDUE
+                and (last is None or last.t < since))
+
     def current(self):
-        """(Text, Farbstufe) für die große Anzeige."""
-        since = self.pinger.pending_since
-        if since is not None and time.monotonic() - since > SLOW_HINT:
-            return f"> {SLOW_HINT:.1f} s".replace(".", ","), "bad"
-        last = self.history.last
-        if last is None:
-            return "…", "idle"
-        if last.ms is None:
-            return pc.STATUS_TEXT[last.status], "bad"
-        return ("< 1 ms" if last.ms == 0 else f"{last.ms} ms"), pc.level(last.ms)
+        """(Text, Stufe, Zielfarbe, Funkloch) aus dem beruhigten Verlauf."""
+        state, ms, color_ms = self.history.calm(self.cfg.smooth, self.waiting())
+        self._shown_ms = None if ms is None else pc.steady(self._shown_ms, ms)
+        ms = self._shown_ms
+        if state == "idle":
+            return "…", "idle", IDLE_RGB, False
+        if state == "dead":
+            lost = next((s for s in reversed(self.history.samples) if s.ms is None), None)
+            return pc.STATUS_TEXT[lost.status if lost else pc.NO_REPLY], "bad", BAD_RGB, True
+        return ("< 1 ms" if ms == 0 else f"{ms} ms"), pc.level(color_ms), pc.gradient(color_ms), False
 
     def draw(self):
-        text, color = self.current()
+        text, level, target, dead = self.current()
+        now = time.monotonic()
+        self._rgb = pc.fade(self._rgb, target, min(0.5, now - self._faded))
+        self._faded = now
+        color = hex_color(self._rgb)
+        self.strip.set_state(color, dead)
+        recent = self.history.recent
         loss = self.history.loss()
-        self.tray.update(color, f"Ping {self.cfg.target}: {text}\n{pc.loss_text(loss)}")
-        state = (text, color, tuple(s.ms for s in self.history.samples), self.cfg.target)
-        waiting = [None] if text.startswith(">") else []       # überfälliger Ping zählt als verloren
-        self.strip.set_level(pc.calm_level([s.ms for s in self.history.samples] + waiting))
-        if state == self._drawn or not self.overlay_shown:
+        self.tray.update(level, f"Ping {self.cfg.target}: {text}\n{pc.loss_text(loss)}")
+        if not self.overlay_shown:
+            return
+        state = (text, level, [(s.t, s.ms) for s in recent])
+        if state == self._drawn:
+            self.canvas.itemconfigure("dot", fill=color)      # nur die Farbe blendet weiter
             return
         self._drawn = state
         c, px = self.canvas, self.zoom
         c.delete("all")
         c.create_rectangle(0, 0, self.w - 1, self.h - 1, outline=FRAME)
         # Als Zeichen statt create_oval, weil nur Text geglättet wird
-        c.create_text(px(17), px(21), text="●", fill=COLORS[color], font=("Segoe UI", -px(18)))
+        c.create_text(px(17), px(21), text="●", fill=color, font=("Segoe UI", -px(18)), tags="dot")
         big = len(text) <= 8
-        c.create_text(px(29), px(22), text=text, anchor="w", fill=COLORS[color] if color == "bad" else FG,
+        c.create_text(px(29), px(22), text=text, anchor="w", fill=COLORS["bad"] if level == "bad" else FG,
                       font=("Segoe UI Semibold", -px(20 if big else 13)))
 
         # Balkenbreite als Kommazahl, damit der Verlauf bei jeder Größe gleich viel Platz einnimmt
         step, base, top, right = 3.2 * self.scale * self.cfg.size / 100, px(27), px(7), self.w - px(11)
         c.create_line(round(right - step * pc.WINDOW), base, right, base, fill=FRAME)
-        count = len(self.history.samples)
-        for i, s in enumerate(self.history.samples):              # neueste Messung rechts
+        count = len(recent)
+        for i, s in enumerate(recent):              # neueste Messung rechts
             x, end = round(right - step * (count - i)), round(right - step * (count - i - 1)) - 1
             # Wurzel-Skala bis 1000 ms: kleine Unterschiede bleiben sichtbar.
             # Nur verlorene Pings haben die volle Höhe, Antworten höchstens 70 %.
             part = 1 if s.ms is None else 0.7 * min(1, math.sqrt(s.ms / 1000))
             c.create_rectangle(x, base - max(px(2), round((base - top) * part)), max(end, x + 1), base,
-                               fill=COLORS[pc.level(s.ms)], outline="")
+                               fill=hex_color(BAD_RGB if s.ms is None else pc.gradient(s.ms)), outline="")
         lost = "bad" if loss >= 10 else "slow"
         c.create_text(self.w - px(11), px(35), text=pc.loss_text(loss), anchor="e",
                       fill=COLORS[lost] if loss else DIM, font=("Segoe UI", -px(11)))
@@ -643,7 +667,7 @@ class Overlay:
         head = "Noch keine Antwort" if stats is None else f"Ø {stats[0]} ms · Min {stats[1]} · Max {stats[2]}"
         # Infozeilen ohne Befehl; "disabled" würde Windows als unscharfen Relieftext zeichnen
         menu.add_command(label=head)
-        menu.add_command(label=f"{pc.loss_text(self.history.loss())} (Pings: {len(self.history.samples)})")
+        menu.add_command(label=f"{pc.loss_text(self.history.loss())} (Pings: {len(self.history.recent)})")
         menu.add_separator()
 
         sub = tk.Menu(menu, **style)
@@ -672,6 +696,14 @@ class Overlay:
             sub.add_radiobutton(label="jede Sekunde" if sec == 1 else f"alle {sec} Sekunden", value=sec,
                                 variable=chosen, command=lambda s=sec: self.set_interval(s))
         menu.add_cascade(label=f"Intervall: {self.cfg.interval} s", menu=sub)
+
+        sub = tk.Menu(menu, **style)
+        chosen = var(tk.IntVar, self.cfg.smooth)
+        for sec in pc.SMOOTH:
+            hint = {pc.SMOOTH[0]: " (lebhaft)", pc.SMOOTH[-1]: " (sehr ruhig)"}.get(sec, "")
+            sub.add_radiobutton(label=f"{sec} Sekunden{hint}", value=sec, variable=chosen,
+                                command=lambda s=sec: self.set_smooth(s))
+        menu.add_cascade(label=f"Beruhigung: {self.cfg.smooth} s", menu=sub)
         menu.add_separator()
 
         sub = tk.Menu(menu, **style)
@@ -754,6 +786,10 @@ class Overlay:
     def set_interval(self, seconds):
         self.cfg.interval = seconds
         self.pinger.configure(interval=seconds)
+        self.save()
+
+    def set_smooth(self, seconds):
+        self.cfg.smooth = seconds
         self.save()
 
     def set_opacity(self, value):

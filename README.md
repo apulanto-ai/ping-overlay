@@ -6,14 +6,15 @@ Kleines Windows-Overlay, das in jedem Programm den aktuellen Ping in ms zeigt. G
 Doppelklick auf `Ping Overlay.pyw`. Nötig ist nur Python 3.14 mit tkinter, keine weiteren Pakete, keine Adminrechte.
 
 ## Anzeige
-- **Zahl:** letzter Ping. Grün unter 80 ms, gelb unter 200, orange unter 500, sonst rot.
-- **Balken:** die letzten 30 Pings, neuester rechts. Ein roter Balken in voller Höhe ist ein verlorener Ping.
-- **„> 1,5 s“:** Die Antwort steht noch aus. **„keine Antwort“:** nach 3 s aufgegeben. **„kein Netz“:** Windows hat keine Verbindung.
+- **Zahl und Punkt:** mittlerer Ping (Median) der letzten 15 Sekunden. Der Zeitraum ist im Menü unter **Beruhigung** einstellbar (5, 15, 30, 60 s).
+- **Farbe:** stufenlos von Grün (bis 50 ms) über Gelb (um 130) und Orange (um 320) bis Rot (ab 600).
+- **Balken:** jeder einzelne der letzten 30 Pings, neuester rechts. Ein roter Balken in voller Höhe ist ein verlorener Ping.
+- **„keine Antwort“:** zwei Pings in Folge verloren, erkannt nach etwa 5 s. **„kein Netz“:** Windows hat keine Verbindung.
 
 ## Streifen
 Im Menü unter **Anzeige** wählbar: Overlay, Streifen oder beides. Der Streifen liegt am Rand des Hauptbildschirms (bis zur Taskleiste) und zeigt die Ampelfarbe.
-- Die Farbe folgt dem mittleren Wert der letzten 3 Pings, einzelne Ausreißer ändern sie nicht.
-- Langsam pulsierendes Rot heißt: keine Antwort oder kein Netz. Ruhiges Rot heißt: ab 500 ms.
+- Er hat dieselbe beruhigte, weich überblendete Farbe wie der Punkt im Overlay.
+- Langsam pulsierendes Rot heißt: keine Antwort oder kein Netz. Ruhiges Rot heißt: sehr langsam oder viel Verlust.
 - Er ist immer durchklickbar. Rand, Breite und Deckkraft stellst du im Menü unter **Streifen** ein, das Menü öffnet das Tray-Symbol.
 
 ## Bedienung
