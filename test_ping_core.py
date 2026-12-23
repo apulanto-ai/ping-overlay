@@ -1,0 +1,173 @@
+"""Tests für ping_core. Start: python -m unittest"""
+import glob
+import json
+import os
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+import ping_core as pc
+
+
+def sample(ms, t=0.0):
+    return pc.Sample(pc.OK if ms is not None else pc.NO_REPLY, ms, t)
+
+
+class HistoryTest(unittest.TestCase):
+    def fill(self, values):
+        h = pc.History()
+        for i, v in enumerate(values):
+            h.add(sample(v, float(i)), max_gap=20)
+        return h
+
+    def test_leer(self):
+        h = pc.History()
+        self.assertEqual(h.loss(), 0)
+        self.assertIsNone(h.stats())
+        self.assertIsNone(h.last)
+
+    def test_verlust_und_werte(self):
+        h = self.fill([100, None, 200, 300])
+        self.assertEqual(h.loss(), 25)
+        self.assertEqual(h.stats(), (200, 100, 300))
+
+    def test_nur_verlust(self):
+        h = self.fill([None, None])
+        self.assertEqual(h.loss(), 100)
+        self.assertIsNone(h.stats())
+
+    def test_fenster_ist_begrenzt(self):
+        h = self.fill([None] * 5 + [50] * pc.WINDOW)
+        self.assertEqual(len(h.samples), pc.WINDOW)
+        self.assertEqual(h.loss(), 0)
+
+    def test_standby_leert_verlauf(self):
+        h = self.fill([10, 20, 30])
+        h.add(sample(40, 500.0), max_gap=20)
+        self.assertEqual([s.ms for s in h.samples], [40])
+
+
+class AnzeigeTest(unittest.TestCase):
+    def test_stufen(self):
+        for ms, want in [(0, "good"), (79, "good"), (80, "mid"), (199, "mid"), (200, "slow"),
+                         (499, "slow"), (500, "bad"), (None, "bad")]:
+            self.assertEqual(pc.level(ms), want, ms)
+
+    def test_verlusttext(self):
+        self.assertEqual(pc.loss_text(0), "Verlust 0 %")
+        self.assertEqual(pc.loss_text(0.4), "Verlust 1 %")
+        self.assertEqual(pc.loss_text(100 / 30), "Verlust 3 %")
+        self.assertEqual(pc.loss_text(100), "Verlust 100 %")
+
+
+class ZielTest(unittest.TestCase):
+    def test_gueltig(self):
+        self.assertEqual(pc.clean_target(" 192.0.2.10 "), "192.0.2.10")
+        self.assertEqual(pc.clean_target("Heise.DE"), "heise.de")
+        self.assertEqual(pc.clean_target("server"), "server")
+
+    def test_ungueltig(self):
+        for bad in ["", "  ", "999.1.1.1", "1.2.3", "http://x.de", "a b", "-x.de", "a..b", "x" * 300]:
+            self.assertIsNone(pc.clean_target(bad), bad)
+
+
+class PositionTest(unittest.TestCase):
+    ONE = [(0, 0, 1536, 864)]
+    TWO = [(0, 0, 1536, 864), (-1920, 0, 0, 1080)]
+
+    def test_innen_bleibt(self):
+        self.assertEqual(pc.fit_position(100, 50, 230, 44, self.ONE), (100, 50))
+
+    def test_ueber_den_rand(self):
+        self.assertEqual(pc.fit_position(1500, 850, 230, 44, self.ONE), (1306, 820))
+        self.assertEqual(pc.fit_position(-50, -20, 230, 44, self.ONE), (0, 0))
+
+    def test_zweiter_monitor(self):
+        self.assertEqual(pc.fit_position(-1000, 1000, 230, 44, self.TWO), (-1000, 1000))
+
+    def test_monitor_abgezogen(self):
+        self.assertEqual(pc.fit_position(-1000, 1000, 230, 44, self.ONE), (0, 820))
+
+
+class SettingsTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        patch = mock.patch.dict(os.environ, {"APPDATA": tmp.name})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def write(self, text):
+        os.makedirs(pc.data_dir(), exist_ok=True)
+        with open(pc.Settings.path(), "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def test_ohne_datei(self):
+        self.assertEqual(pc.Settings.load(), pc.Settings())
+
+    def test_speichern_und_laden(self):
+        s = pc.Settings(target="192.0.2.10", custom="heise.de", interval=5, opacity=70,
+                        click_through=True, x=-300, y=12)
+        s.save()
+        self.assertEqual(pc.Settings.load(), s)
+
+    def test_defekte_datei_wird_gesichert(self):
+        for text in ["{kaputt", "[1, 2]"]:
+            self.write(text)
+            self.assertEqual(pc.Settings.load(), pc.Settings())
+            self.assertFalse(os.path.exists(pc.Settings.path()))
+        self.assertTrue(glob.glob(pc.Settings.path() + ".bak-*"))
+
+    def test_unsinnige_werte(self):
+        self.write(json.dumps({"target": "a b", "interval": 0, "opacity": 3, "click_through": "ja",
+                               "x": "links", "y": 5, "fremd": 1}))
+        self.assertEqual(pc.Settings.load(), pc.Settings())
+
+
+class PingerTest(unittest.TestCase):
+    def run_pinger(self, ping, target="1.1.1.1"):
+        p = pc.Pinger(target, 1, ping=ping)
+        self.addCleanup(p.stop)
+        p.start()
+        return p
+
+    def test_ergebnis_und_zielwechsel(self):
+        seen = []
+        p = self.run_pinger(lambda ip: (seen.append(ip), (pc.OK, 42))[1])
+        gen, s = p.results.get(timeout=2)
+        self.assertEqual((gen, s.status, s.ms), (0, pc.OK, 42))
+        p.configure(target="8.8.8.8")          # wirkt sofort, nicht erst nach dem Intervall
+        gen, _ = p.results.get(timeout=0.8)
+        self.assertEqual((gen, seen[-1]), (1, "8.8.8.8"))
+
+    def test_fehler_beendet_thread_nicht(self):
+        def ping(ip):
+            raise OSError("weg")
+        p = self.run_pinger(ping)
+        self.assertEqual(p.results.get(timeout=2)[1].status, pc.NO_NET)
+        self.assertTrue(p.is_alive())
+
+    def test_wartender_ping_ist_sichtbar(self):
+        p = self.run_pinger(lambda ip: (time.sleep(0.5), (pc.OK, 500))[1])
+        time.sleep(0.2)
+        self.assertIsNotNone(p.pending_since)
+        p.results.get(timeout=2)
+        time.sleep(0.05)
+        self.assertIsNone(p.pending_since)
+
+    def test_name_unbekannt(self):
+        with mock.patch.object(pc.socket, "gethostbyname", side_effect=OSError):
+            p = self.run_pinger(lambda ip: (pc.OK, 1), target="gibtsnicht.test")
+            self.assertEqual(p.results.get(timeout=2)[1].status, pc.NO_NAME)
+
+
+class IcmpTest(unittest.TestCase):
+    def test_eigener_rechner(self):
+        status, ms = pc.icmp_ping("127.0.0.1")
+        self.assertEqual(status, pc.OK)
+        self.assertLess(ms, 50)
+
+
+if __name__ == "__main__":
+    unittest.main()

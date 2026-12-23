@@ -1,0 +1,24 @@
+# Ping-Overlay
+
+Kleines Windows-Overlay, das in jedem Programm den aktuellen Ping in ms zeigt. Gedacht für unterwegs mit schlechtem Netz.
+
+## Start
+Doppelklick auf `Ping Overlay.pyw`. Nötig ist nur Python 3.14 mit tkinter, keine weiteren Pakete, keine Adminrechte.
+
+## Anzeige
+- **Zahl:** letzter Ping. Grün unter 80 ms, gelb unter 200, orange unter 500, sonst rot.
+- **Balken:** die letzten 30 Pings, neuester rechts. Ein roter Balken in voller Höhe ist ein verlorener Ping.
+- **„> 1,5 s“:** Die Antwort steht noch aus. **„keine Antwort“:** nach 3 s aufgegeben. **„kein Netz“:** Windows hat keine Verbindung.
+
+## Bedienung
+- Mit der linken Maustaste verschieben, Rechtsklick öffnet das Menü.
+- Das Tray-Symbol (farbiger Punkt neben der Uhr, eventuell unter `^`) öffnet dasselbe Menü.
+- **Durchklickbar** und **Ausblenden** schaltest du über das Tray-Symbol zurück. Ein zweiter Doppelklick auf die Datei blendet das Overlay ebenfalls wieder ein.
+- **Mit Windows starten** ist anfangs aus. Wird der Ordner verschoben, danach einmal neu anhaken.
+
+## Gut zu wissen
+- Bei aktivem VPN mit vollem Tunnel enthält der Wert den Umweg über den VPN-Server.
+- Manche WLANs blockieren Pings. Dann steht dort „keine Antwort“, obwohl Webseiten laden.
+- Über exklusivem Vollbild (manche Spiele), UAC-Abfragen und dem Sperrbildschirm ist das Overlay nicht sichtbar.
+- Datenverbrauch: grob 0,5 bis 1 MB pro Stunde bei einem Ping pro Sekunde.
+- Einstellungen und Fehlerprotokoll liegen in `%APPDATA%\PingOverlay\`.
