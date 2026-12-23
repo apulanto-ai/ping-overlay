@@ -104,6 +104,29 @@ class GroessenTest(unittest.TestCase):
         self.assertEqual(pc.resize_position(800, 500, (200, 40), (1900, 80), self.MON), (20, 500))
 
 
+class ZiehenTest(unittest.TestCase):
+    def test_raender(self):
+        for pos, want in [((100, 20), ""), ((100, 0), "n"), ((100, 39), "s"), ((0, 20), "w"),
+                          ((199, 20), "e"), ((1, 1), "nw"), ((198, 1), "ne"), ((1, 38), "sw"),
+                          ((198, 38), "se"), ((190, 39), "se"), ((-1, 20), ""), ((200, 20), "")]:
+            self.assertEqual(pc.edge_at(*pos, 200, 40, 5), want, pos)
+
+    def test_groesse(self):
+        def size(edge, dx, dy):
+            return pc.drag_size(edge, 200, 40, dx, dy, 200, 40)
+        self.assertEqual(size("e", 100, 999), 150)      # Höhe zählt an der Seite nicht
+        self.assertEqual(size("w", -100, 0), 150)
+        self.assertEqual(size("w", 50, 0), 75)
+        self.assertEqual(size("s", 999, 10), 125)
+        self.assertEqual(size("n", 0, -10), 125)
+        self.assertEqual(size("se", 20, 40), 200)
+        self.assertEqual(size("e", 1, 0), 100.5)        # stufenlos
+
+    def test_grenzen(self):
+        self.assertEqual(pc.drag_size("e", 200, 40, -900, 0, 200, 40), pc.SIZE_MIN)
+        self.assertEqual(pc.drag_size("se", 200, 40, 9000, 9000, 200, 40), pc.SIZE_MAX)
+
+
 class SettingsTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -121,7 +144,7 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(pc.Settings.load(), pc.Settings())
 
     def test_speichern_und_laden(self):
-        s = pc.Settings(target="192.0.2.10", custom="heise.de", interval=5, opacity=70, size=150,
+        s = pc.Settings(target="192.0.2.10", custom="heise.de", interval=5, opacity=70, size=137.4,
                         click_through=True, x=-300, y=12)
         s.save()
         self.assertEqual(pc.Settings.load(), s)

@@ -16,7 +16,8 @@ WINDOW = 30              # so viele Messungen zählen für Verlust und Balken
 DEFAULT_TARGET = "1.1.1.1"
 INTERVALS = (1, 2, 5)
 OPACITIES = (100, 85, 70, 55)
-SIZES = (75, 100, 125, 150, 200)      # Größe des Overlays in Prozent
+SIZES = (75, 100, 125, 150, 200)      # Schnellwahl der Größe im Menü, in Prozent
+SIZE_MIN, SIZE_MAX = 60, 400          # Grenzen beim stufenlosen Ziehen
 
 # Status einer Messung
 OK, NO_REPLY, NO_NET, NO_NAME = "ok", "timeout", "nonet", "noname"
@@ -223,7 +224,7 @@ class Settings:
     custom: str = ""             # zuletzt eingegebene eigene Adresse
     interval: int = 1
     opacity: int = 85
-    size: int = 100
+    size: float = 100            # Prozent, stufenlos
     click_through: bool = False
     x: int | None = None         # None = Standardposition oben rechts
     y: int | None = None
@@ -261,8 +262,9 @@ class Settings:
             s.interval = int(raw["interval"])
         if raw.get("opacity") in OPACITIES:
             s.opacity = int(raw["opacity"])
-        if raw.get("size") in SIZES:
-            s.size = int(raw["size"])
+        size = raw.get("size")
+        if type(size) in (int, float) and SIZE_MIN <= size <= SIZE_MAX:
+            s.size = size
         s.click_through = raw.get("click_through") is True
         x, y = raw.get("x"), raw.get("y")
         if type(x) is int and type(y) is int:
@@ -278,7 +280,34 @@ class Settings:
         os.replace(tmp, path)
 
 
-# ---------------------------------------------------------------- Position
+# ---------------------------------------------------------------- Größe und Position
+def edge_at(x, y, w, h, margin):
+    """Rand unter dem Mauszeiger: "" (innen) oder "n", "s", "e", "w", "ne", "nw", "se", "sw"."""
+    if not (0 <= x < w and 0 <= y < h):
+        return ""
+    near = {"n": y, "s": h - 1 - y, "w": x, "e": w - 1 - x}
+    if min(near.values()) >= margin:
+        return ""
+    corner = min(margin * 2.5, h / 3)       # an den Ecken großzügiger, sonst trifft man sie kaum
+    vertical = min("ns", key=near.get)
+    horizontal = min("we", key=near.get)
+    return ((vertical if near[vertical] < corner else "")
+            + (horizontal if near[horizontal] < corner else ""))
+
+
+def drag_size(edge, w, h, dx, dy, base_w, base_h):
+    """Neue Größe in Prozent, wenn der Rand um dx/dy gezogen wird.
+
+    w, h: Maße beim Anfassen; base_w, base_h: Maße bei 100 %. Das Seitenverhältnis bleibt.
+    """
+    factors = []
+    if "e" in edge or "w" in edge:
+        factors.append((w + (dx if "e" in edge else -dx)) / base_w)
+    if "n" in edge or "s" in edge:
+        factors.append((h + (dy if "s" in edge else -dy)) / base_h)
+    return round(max(SIZE_MIN, min(SIZE_MAX, max(factors) * 100)), 1)
+
+
 def nearest_monitor(x, y, w, h, monitors):
     """Monitor (links, oben, rechts, unten), der der Fenstermitte am nächsten ist."""
     cx, cy = x + w / 2, y + h / 2

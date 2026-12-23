@@ -21,6 +21,9 @@ RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_VALUE = "PingOverlay"
 
 WIDTH, HEIGHT = 230, 44            # bei 100 % Skalierung
+EDGE = 6                           # so breit ist der Rand zum Ziehen der Größe
+CURSORS = {"": "", "n": "size_ns", "s": "size_ns", "e": "size_we", "w": "size_we",
+           "nw": "size_nw_se", "se": "size_nw_se", "ne": "size_ne_sw", "sw": "size_ne_sw"}
 SLOW_HINT = 1.5                    # ab so vielen Sekunden Warten "> 1,5 s" zeigen
 BG, FG, DIM, FRAME = "#15181d", "#e8eaed", "#8b929c", "#2c323a"
 COLORS = {"good": "#3ddc84", "mid": "#f5d547", "slow": "#ff9f43", "bad": "#ff4d4f", "idle": "#6b7280"}
@@ -288,7 +291,7 @@ class Overlay:
         self.hidden = False
         self.menu_open = False
         self.dialog = None
-        self._drag = None
+        self._drag = None               # beim Verschieben oder Ziehen: Zustand beim Anfassen
         self._drawn = None
 
         front = GetForegroundWindow()   # tkinter holt sich beim Anlegen des Fensters den Fokus
@@ -304,6 +307,7 @@ class Overlay:
         self.root.attributes("-topmost", True)
         self.canvas = tk.Canvas(self.root, width=self.w, height=self.h, bg=BG, highlightthickness=0)
         self.canvas.pack()
+        self.canvas.bind("<Motion>", lambda e: self._set_cursor(self._edge(e)))
         self.canvas.bind("<Button-1>", self._drag_start)
         self.canvas.bind("<B1-Motion>", self._drag_move)
         self.canvas.bind("<ButtonRelease-1>", self._drag_end)
@@ -392,13 +396,35 @@ class Overlay:
             self.show_window()
             self.apply_style()
 
-    # ---- Verschieben
+    # ---- Verschieben und am Rand ziehen
+    def _edge(self, event):
+        return pc.edge_at(event.x, event.y, self.w, self.h, self.px(EDGE))
+
+    def _set_cursor(self, edge):
+        if self.canvas["cursor"] != CURSORS[edge]:
+            self.canvas.configure(cursor=CURSORS[edge])
+
     def _drag_start(self, event):
-        self._drag = (event.x_root - self.root.winfo_x(), event.y_root - self.root.winfo_y())
+        self._drag = (self._edge(event), event.x_root, event.y_root,
+                      self.root.winfo_x(), self.root.winfo_y(), self.w, self.h)
 
     def _drag_move(self, event):
-        if self._drag:
-            self.move(f"+{event.x_root - self._drag[0]}+{event.y_root - self._drag[1]}")
+        if not self._drag:
+            return
+        edge, x0, y0, x, y, w, h = self._drag
+        dx, dy = event.x_root - x0, event.y_root - y0
+        if not edge:
+            self.move(f"+{x + dx}+{y + dy}")
+            return
+        size = pc.drag_size(edge, w, h, dx, dy, WIDTH * self.scale, HEIGHT * self.scale)
+        if size == self.cfg.size or not (dx or dy):
+            return
+        self._apply_size(size)
+        # Die gegenüberliegende Seite bleibt stehen
+        x += w - self.w if "w" in edge else 0
+        y += h - self.h if "n" in edge else 0
+        self.move(f"{self.w}x{self.h}+{x}+{y}")
+        self.draw()
 
     def _drag_end(self, _event):
         if not self._drag:
@@ -466,17 +492,17 @@ class Overlay:
         c.create_text(px(29), px(22), text=text, anchor="w", fill=COLORS[color] if color == "bad" else FG,
                       font=("Segoe UI Semibold", -px(20 if big else 13)))
 
-        step, bar, base, top = px(3), max(1, px(3) - 1), px(27), px(7)
-        x = self.w - px(11) - step * pc.WINDOW
-        c.create_line(x, base, self.w - px(11), base, fill=FRAME)
-        x += step * (pc.WINDOW - len(self.history.samples))      # neueste Messung rechts
-        for s in self.history.samples:
+        # Balkenbreite als Kommazahl, damit der Verlauf bei jeder Größe gleich viel Platz einnimmt
+        step, base, top, right = 3.2 * self.scale * self.cfg.size / 100, px(27), px(7), self.w - px(11)
+        c.create_line(round(right - step * pc.WINDOW), base, right, base, fill=FRAME)
+        count = len(self.history.samples)
+        for i, s in enumerate(self.history.samples):              # neueste Messung rechts
+            x, end = round(right - step * (count - i)), round(right - step * (count - i - 1)) - 1
             # Wurzel-Skala bis 1000 ms: kleine Unterschiede bleiben sichtbar.
             # Nur verlorene Pings haben die volle Höhe, Antworten höchstens 70 %.
             part = 1 if s.ms is None else 0.7 * min(1, math.sqrt(s.ms / 1000))
-            c.create_rectangle(x, base - max(px(2), round((base - top) * part)), x + bar, base,
+            c.create_rectangle(x, base - max(px(2), round((base - top) * part)), max(end, x + 1), base,
                                fill=COLORS[pc.level(s.ms)], outline="")
-            x += step
         lost = "bad" if loss >= 10 else "slow"
         c.create_text(self.w - px(11), px(35), text=pc.loss_text(loss), anchor="e",
                       fill=COLORS[lost] if loss else DIM, font=("Segoe UI", -px(11)))
@@ -527,11 +553,11 @@ class Overlay:
         menu.add_cascade(label=f"Deckkraft: {self.cfg.opacity} %", menu=sub)
 
         sub = tk.Menu(menu, **style)
-        chosen = var(tk.IntVar, self.cfg.size)
+        chosen = var(tk.IntVar, round(self.cfg.size))
         for value in pc.SIZES:
             sub.add_radiobutton(label=f"{value} %", value=value, variable=chosen,
                                 command=lambda v=value: self.set_size(v))
-        menu.add_cascade(label=f"Größe: {self.cfg.size} %", menu=sub)
+        menu.add_cascade(label=f"Größe: {round(self.cfg.size)} %", menu=sub)
         menu.add_separator()
 
         needs_tray = "normal" if self.tray.ok else "disabled"
@@ -593,15 +619,18 @@ class Overlay:
         self.apply_style()
         self.save()
 
-    def set_size(self, value):
-        old = self.w, self.h
+    def _apply_size(self, value):
         self.cfg.size = value
         self.w, self.h = self.zoom(WIDTH), self.zoom(HEIGHT)
+        self.canvas.configure(width=self.w, height=self.h)
+        self._drawn = None
+
+    def set_size(self, value):
+        old = self.w, self.h
+        self._apply_size(value)
         if self.cfg.x is not None and self.cfg.y is not None:
             self.cfg.x, self.cfg.y = pc.resize_position(self.cfg.x, self.cfg.y, old, (self.w, self.h),
                                                         monitor_rects())
-        self.canvas.configure(width=self.w, height=self.h)
-        self._drawn = None
         self.place()
         self.draw()
         self.save()
