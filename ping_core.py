@@ -172,16 +172,16 @@ class History:
 
 
 def level(ms):
-    """Farbstufe eines Werts."""
-    if ms is None or ms >= 500:
+    """Farbstufe eines Werts für Tray-Symbol und rote Zahl, Grenzen etwa mittig in GRADIENT."""
+    if ms is None or ms >= 650:
         return "bad"
-    if ms >= 200:
+    if ms >= 375:
         return "slow"
-    return "mid" if ms >= 80 else "good"
+    return "mid" if ms >= 200 else "good"
 
 
-GRADIENT = ((50, (0x3d, 0xdc, 0x84)), (130, (0xf5, 0xd5, 0x47)),
-            (320, (0xff, 0x9f, 0x43)), (600, (0xff, 0x4d, 0x4f)))      # ms, Farbe
+GRADIENT = ((150, (0x3d, 0xdc, 0x84)), (280, (0xf5, 0xd5, 0x47)),
+            (500, (0xff, 0x9f, 0x43)), (800, (0xff, 0x4d, 0x4f)))      # ms, Farbe
 
 
 def gradient(ms):

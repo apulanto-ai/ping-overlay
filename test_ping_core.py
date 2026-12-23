@@ -50,8 +50,8 @@ class HistoryTest(unittest.TestCase):
 
 class AnzeigeTest(unittest.TestCase):
     def test_stufen(self):
-        for ms, want in [(0, "good"), (79, "good"), (80, "mid"), (199, "mid"), (200, "slow"),
-                         (499, "slow"), (500, "bad"), (None, "bad")]:
+        for ms, want in [(0, "good"), (199, "good"), (200, "mid"), (374, "mid"), (375, "slow"),
+                         (649, "slow"), (650, "bad"), (None, "bad")]:
             self.assertEqual(pc.level(ms), want, ms)
 
     def test_verlusttext(self):
@@ -93,13 +93,14 @@ class BeruhigungTest(unittest.TestCase):
     def test_viel_verlust_ist_rot_aber_kein_funkloch(self):
         state, ms, color = self.calm([50, None] * 8 + [50, None])
         self.assertEqual((state, ms), ("ok", 50))
-        self.assertGreaterEqual(color, 500)
+        self.assertEqual(pc.level(color), "bad")
 
     def test_farbverlauf(self):
         self.assertEqual(pc.gradient(0), pc.GRADIENT[0][1])
-        self.assertEqual(pc.gradient(130), pc.GRADIENT[1][1])
+        self.assertEqual(pc.gradient(130), pc.GRADIENT[0][1])      # Wunsch: 130 ms ist noch grün
+        self.assertEqual(pc.gradient(280), pc.GRADIENT[1][1])
         self.assertEqual(pc.gradient(5000), pc.GRADIENT[-1][1])
-        for ms in range(1, 700):                              # nirgends ein Sprung
+        for ms in range(1, 900):                              # nirgends ein Sprung
             step = max(abs(a - b) for a, b in zip(pc.gradient(ms), pc.gradient(ms + 1)))
             self.assertLessEqual(step, 5, ms)
 

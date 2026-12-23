@@ -7,7 +7,7 @@ Doppelklick auf `Ping Overlay.pyw`. Nötig ist nur Python 3.14 mit tkinter, kein
 
 ## Anzeige
 - **Zahl und Punkt:** mittlerer Ping (Median) der letzten 15 Sekunden. Der Zeitraum ist im Menü unter **Beruhigung** einstellbar (5, 15, 30, 60 s).
-- **Farbe:** stufenlos von Grün (bis 50 ms) über Gelb (um 130) und Orange (um 320) bis Rot (ab 600).
+- **Farbe:** stufenlos von Grün (bis 150 ms) über Gelb (um 280) und Orange (um 500) bis Rot (ab 800).
 - **Balken:** jeder einzelne der letzten 30 Pings, neuester rechts. Ein roter Balken in voller Höhe ist ein verlorener Ping.
 - **„keine Antwort“:** zwei Pings in Folge verloren, erkannt nach etwa 5 s. **„kein Netz“:** Windows hat keine Verbindung.
 
