@@ -121,6 +121,65 @@ class BeruhigungTest(unittest.TestCase):
         self.assertEqual(c, (200, 100, 0))
 
 
+class DynamischeSkalaTest(unittest.TestCase):
+    ZUG = [78, 44, 53, 50, 153, 143, 172, 132, 148, 133, 148, 137, 137, 137, 144, 135, 140, 134, 43, 133,
+           131, 57, 79, 57, 133, 128, 132, 117, 132, 138, 115, 162, 49, 54, 67, 120, 126, 157, 131, 156,
+           75, 73, 50, 49, 47, 56, 154, 373, 420, 365, 156, 156, 122, None]     # echte Minute
+
+    def setUp(self):
+        self.scale, self.t = pc.AdaptiveScale(), 0.0
+
+    def feed(self, values, step=1.0):
+        seen = []
+        for v in values:
+            self.t += step
+            self.scale.add(sample(v, self.t), max_gap=20)
+            self.scale.step(step)
+            seen.append(self.scale.green)
+        return seen
+
+    def test_erste_minute_fest(self):
+        self.assertEqual(set(self.feed([18] * 60)), {pc.GREEN_MAX})
+
+    def test_gute_leitung_wird_strenger_aber_begrenzt(self):
+        self.feed([60] * 200)
+        self.assertEqual(self.scale.green, 90)
+        self.feed([5] * 600)
+        self.assertEqual(self.scale.green, pc.GREEN_MIN)
+
+    def test_130_bleiben_unterwegs_gruen(self):
+        self.feed(self.ZUG * 10)
+        self.assertEqual(self.scale.green, pc.GREEN_MAX)
+        self.assertEqual(pc.gradient(130, self.scale.green), pc.GRADIENT[0][1])
+
+    def test_nie_lockerer_als_fest(self):
+        self.assertEqual(max(self.feed([900] * 400)), pc.GREEN_MAX)
+
+    def test_verschlechterung_ist_erst_sichtbar_dann_normal(self):
+        self.feed([18] * 400)
+        seen = self.feed([120] * 180)
+        self.assertEqual(seen[50], pc.GREEN_MIN)
+        self.assertEqual(seen[-1], pc.GREEN_MAX)
+
+    def test_grenzen_wandern_weich(self):
+        seen = self.feed([18] * 400) + self.feed([120] * 200)
+        self.assertLessEqual(max(abs(a - b) for a, b in zip(seen, seen[1:])), 10)
+
+    def test_funkloch_und_standby(self):
+        self.feed([18] * 400)
+        self.feed([None] * 30)
+        self.assertEqual(self.scale.green, pc.GREEN_MIN)      # Verlust verschiebt nichts
+        self.t += 500
+        self.feed([18])
+        self.assertEqual(self.scale.green, pc.GREEN_MAX)      # nach Standby neu lernen
+
+    def test_alle_grenzen_wandern_mit(self):
+        for ms, _ in pc.GRADIENT:
+            self.assertEqual(pc.gradient(ms * 60 / 150, 60), pc.gradient(ms))
+        self.assertEqual([pc.level(ms, 60) for ms in (79, 81, 151, 261, None)],
+                         ["good", "mid", "slow", "bad", "bad"])
+
+
 class ZielTest(unittest.TestCase):
     def test_gueltig(self):
         self.assertEqual(pc.clean_target(" 192.0.2.10 "), "192.0.2.10")
@@ -212,7 +271,8 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(pc.Settings.load(), pc.Settings())
 
     def test_speichern_und_laden(self):
-        s = pc.Settings(target="192.0.2.10", custom="heise.de", interval=5, opacity=70, size=137.4, smooth=30, show="both",
+        s = pc.Settings(target="192.0.2.10", custom="heise.de", interval=5, opacity=70, size=137.4, smooth=30, adaptive=False,
+                        show="both",
                         strip_side="left", strip_width=10, strip_opacity=40,
                         click_through=True, x=-300, y=12)
         s.save()

@@ -391,6 +391,7 @@ class Overlay:
     def __init__(self, ping=pc.icmp_ping):
         self.cfg = pc.Settings.load()
         self.history = pc.History()
+        self.scale_colors = pc.AdaptiveScale()
         self.hidden = False             # beides über das Menü ausgeblendet
         self.overlay_shown = False
         self.menu_open = False
@@ -580,7 +581,9 @@ class Overlay:
             except queue.Empty:
                 break
             if generation == self.pinger.generation:
-                self.history.add(sample, max_gap=pc.TIMEOUT_MS / 1000 + self.cfg.interval + 12)
+                max_gap = pc.TIMEOUT_MS / 1000 + self.cfg.interval + 12
+                self.history.add(sample, max_gap)
+                self.scale_colors.add(sample, max_gap)
         while not self.menu_open:
             try:
                 event = self.tray.events.get_nowait()
@@ -598,6 +601,11 @@ class Overlay:
         return (since is not None and time.monotonic() - since > OVERDUE
                 and (last is None or last.t < since))
 
+    @property
+    def green(self):
+        """Bis zu so viel ms ist die Anzeige gerade ganz grün."""
+        return self.scale_colors.green if self.cfg.adaptive else pc.GREEN_MAX
+
     def current(self):
         """(Text, Stufe, Zielfarbe, Funkloch) aus dem beruhigten Verlauf."""
         state, ms, color_ms = self.history.calm(self.cfg.smooth, self.waiting())
@@ -608,13 +616,16 @@ class Overlay:
         if state == "dead":
             lost = next((s for s in reversed(self.history.samples) if s.ms is None), None)
             return pc.STATUS_TEXT[lost.status if lost else pc.NO_REPLY], "bad", BAD_RGB, True
-        return ("< 1 ms" if ms == 0 else f"{ms} ms"), pc.level(color_ms), pc.gradient(color_ms), False
+        return ("< 1 ms" if ms == 0 else f"{ms} ms"), pc.level(color_ms, self.green), \
+            pc.gradient(color_ms, self.green), False
 
     def draw(self):
-        text, level, target, dead = self.current()
         now = time.monotonic()
-        self._rgb = pc.fade(self._rgb, target, min(0.5, now - self._faded))
+        dt = min(0.5, now - self._faded)
         self._faded = now
+        self.scale_colors.step(dt)
+        text, level, target, dead = self.current()
+        self._rgb = pc.fade(self._rgb, target, dt)
         color = hex_color(self._rgb)
         self.strip.set_state(color, dead)
         recent = self.history.recent
@@ -622,7 +633,7 @@ class Overlay:
         self.tray.update(level, f"Ping {self.cfg.target}: {text}\n{pc.loss_text(loss)}")
         if not self.overlay_shown:
             return
-        state = (text, level, [(s.t, s.ms) for s in recent])
+        state = (text, level, self.green, [(s.t, s.ms) for s in recent])
         if state == self._drawn:
             self.canvas.itemconfigure("dot", fill=color)      # nur die Farbe blendet weiter
             return
@@ -646,7 +657,8 @@ class Overlay:
             # Nur verlorene Pings haben die volle Höhe, Antworten höchstens 70 %.
             part = 1 if s.ms is None else 0.7 * min(1, math.sqrt(s.ms / 1000))
             c.create_rectangle(x, base - max(px(2), round((base - top) * part)), max(end, x + 1), base,
-                               fill=hex_color(BAD_RGB if s.ms is None else pc.gradient(s.ms)), outline="")
+                               fill=hex_color(BAD_RGB if s.ms is None else pc.gradient(s.ms, self.green)),
+                               outline="")
         lost = "bad" if loss >= 10 else "slow"
         c.create_text(self.w - px(11), px(35), text=pc.loss_text(loss), anchor="e",
                       fill=COLORS[lost] if loss else DIM, font=("Segoe UI", -px(11)))
@@ -704,6 +716,15 @@ class Overlay:
             sub.add_radiobutton(label=f"{sec} Sekunden{hint}", value=sec, variable=chosen,
                                 command=lambda s=sec: self.set_smooth(s))
         menu.add_cascade(label=f"Beruhigung: {self.cfg.smooth} s", menu=sub)
+
+        sub = tk.Menu(menu, **style)
+        chosen = var(tk.BooleanVar, self.cfg.adaptive)
+        for value, label in ((True, "dynamisch (lernt, was gerade normal ist)"),
+                             (False, f"fest (Grün bis {pc.GREEN_MAX} ms)")):
+            sub.add_radiobutton(label=label, value=value, variable=chosen,
+                                command=lambda v=value: self.set_adaptive(v))
+        menu.add_cascade(label=f"Farbskala: {'dynamisch' if self.cfg.adaptive else 'fest'}, "
+                               f"Grün bis {self.green} ms", menu=sub)
         menu.add_separator()
 
         sub = tk.Menu(menu, **style)
@@ -781,6 +802,7 @@ class Overlay:
         self.cfg.target = target
         self.pinger.configure(target=target)
         self.history.clear()
+        self.scale_colors.reset()
         self.save()
 
     def set_interval(self, seconds):
@@ -790,6 +812,10 @@ class Overlay:
 
     def set_smooth(self, seconds):
         self.cfg.smooth = seconds
+        self.save()
+
+    def set_adaptive(self, on):
+        self.cfg.adaptive = on
         self.save()
 
     def set_opacity(self, value):

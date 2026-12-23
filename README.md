@@ -80,6 +80,16 @@ Die Farben gehen stufenlos ineinander über, es gibt keine harten Grenzen. Die S
 
 <p align="center"><img src="docs/bilder/farbskala.svg" alt="Farbskala: grün bis 150 ms, gelb um 280, orange um 500, rot ab 800 ms" width="90%"></p>
 
+**Die Skala lernt mit.** Auf einer sehr guten Leitung wären 120 ms schon ein deutlicher Einbruch, unterwegs sind sie normal. Deshalb lernt das Programm aus den letzten 5 Minuten, was gerade üblich ist, und verschiebt alle Farbgrenzen im selben Verhältnis:
+
+| Situation | Grün bis | Gelb um | Orange um | Rot ab |
+|---|---|---|---|---|
+| Unterwegs, um 130 ms | 150 ms | 280 ms | 500 ms | 800 ms |
+| Gutes Netz, um 60 ms | 99 ms | 185 ms | 330 ms | 528 ms |
+| Sehr gutes Netz, um 20 ms | 60 ms | 112 ms | 200 ms | 320 ms |
+
+Die Werte sind Beispiele. Maßstab ist der Ping, unter dem vier von fünf Messungen liegen; Grün reicht bis zum 1,5-Fachen davon, mindestens bis 60 und höchstens bis 150 ms. In der ersten Minute gilt die Skala aus dem Bild. Im Menü lässt sie sich auch fest einstellen.
+
 **Ruhig statt nervös.** Mobiles Netz schwankt von Sekunde zu Sekunde. Zahl und Farbe folgen deshalb dem Median der letzten 15 Sekunden, einzelne Ausreißer ändern nichts. Ein Funkloch wird davon getrennt erkannt und ist nach etwa 5 Sekunden sichtbar. Der Zeitraum ist von 5 bis 60 Sekunden einstellbar.
 
 ## Loslegen
@@ -99,7 +109,7 @@ Danach im Ordner `Ping Overlay.pyw` doppelklicken. Neben der Uhr erscheint ein f
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/bilder/menue.png" alt="Menü mit Anzeige, Ziel, Intervall, Beruhigung, Streifen und Overlay-Einstellungen"></td>
+    <td width="50%"><img src="docs/bilder/menue.png" alt="Menü mit Anzeige, Ziel, Intervall, Beruhigung, Farbskala, Streifen und Overlay-Einstellungen"></td>
     <td valign="top">
       <b>Verschieben:</b> in der Mitte anfassen und ziehen<br><br>
       <b>Größe ändern:</b> am Rand oder an einer Ecke ziehen<br><br>
@@ -107,6 +117,7 @@ Danach im Ordner `Ping Overlay.pyw` doppelklicken. Neben der Uhr erscheint ein f
       <b>Anzeige:</b> Overlay, Streifen oder beides<br><br>
       <b>Ziel:</b> 1.1.1.1, 8.8.8.8 oder eine eigene Adresse<br><br>
       <b>Beruhigung:</b> 5, 15, 30 oder 60 Sekunden<br><br>
+      <b>Farbskala:</b> dynamisch oder fest, mit Anzeige der aktuellen Grün-Grenze<br><br>
       <b>Mit Windows starten:</b> anfangs aus. Wird der Ordner verschoben, danach neu anhaken
     </td>
   </tr>
@@ -129,7 +140,7 @@ flowchart LR
 | `Ping Overlay.pyw` | Starter ohne Konsolenfenster |
 | `ping_core.py` | Ping, Statistik, Farbskala, Einstellungen; ohne Oberfläche |
 | `ping_overlay.py` | Overlay, Streifen, Menü, Tray-Symbol |
-| `test_ping_core.py` | 36 automatische Tests: `python -m unittest` |
+| `test_ping_core.py` | 44 automatische Tests: `python -m unittest` |
 
 - **Nur Standardbibliothek:** tkinter für die Fenster, `ctypes` für die Windows-Funktionen.
 - **Kein `ping.exe`:** Gemessen wird direkt über die Windows-Funktion `IcmpSendEcho`, ohne Adminrechte.
@@ -151,6 +162,7 @@ Fast jede Version war die Antwort auf eine Rückmeldung:
 | 1.0.4 | Ein ganz anderer Modus, nur mit Ampelfarben | Streifen am Bildschirmrand |
 | 1.0.5 | Insgesamt zu unruhig | Median und fließende Farben |
 | 1.0.6 | 130 ms sollen noch grün sein | Farbskala verschoben |
+| 1.0.7 | Bei sehr guten Werten sollen sich die Grenzen anpassen | Farbskala lernt, was gerade normal ist |
 
 **Was dabei half**
 
@@ -167,6 +179,7 @@ Fast jede Version war die Antwort auf eine Rückmeldung:
 - Der Streifen erscheint nur auf dem Hauptbildschirm.
 - Manche WLANs blockieren Pings. Dann steht dort „keine Antwort“, obwohl Webseiten laden.
 - Bei aktivem VPN mit vollem Tunnel enthält der Wert den Umweg über den VPN-Server.
+- Bleibt das Netz länger schlechter, aber unter 150 ms, gilt das der dynamischen Farbskala nach ein bis zwei Minuten als normal.
 - Gemessen wird nur über IPv4.
 
 ## Lizenz

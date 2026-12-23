@@ -171,8 +171,10 @@ class History:
         return "ok", answered[len(answered) // 2], ranked[len(ranked) // 2]
 
 
-def level(ms):
+def level(ms, green=150):
     """Farbstufe eines Werts für Tray-Symbol und rote Zahl, Grenzen etwa mittig in GRADIENT."""
+    if ms is not None:
+        ms *= GREEN_MAX / green
     if ms is None or ms >= 650:
         return "bad"
     if ms >= 375:
@@ -184,8 +186,16 @@ GRADIENT = ((150, (0x3d, 0xdc, 0x84)), (280, (0xf5, 0xd5, 0x47)),
             (500, (0xff, 0x9f, 0x43)), (800, (0xff, 0x4d, 0x4f)))      # ms, Farbe
 
 
-def gradient(ms):
-    """Stufenlose Ampelfarbe (r, g, b), zwischen den Stützstellen logarithmisch gemischt."""
+GREEN_MAX = GRADIENT[0][0]    # feste Skala; lockerer wird es auch dynamisch nie
+GREEN_MIN = 60                # strenger wird es auch bei sehr guter Leitung nicht
+
+
+def gradient(ms, green=GREEN_MAX):
+    """Stufenlose Ampelfarbe (r, g, b), zwischen den Stützstellen logarithmisch gemischt.
+
+    green: bis zu wie viel ms es ganz grün bleibt; alle anderen Grenzen wandern im selben Verhältnis mit.
+    """
+    ms *= GREEN_MAX / green
     if ms <= GRADIENT[0][0]:
         return GRADIENT[0][1]
     for (a, low), (b, high) in zip(GRADIENT, GRADIENT[1:]):
@@ -193,6 +203,48 @@ def gradient(ms):
             part = math.log(ms / a) / math.log(b / a)
             return tuple(round(x + (y - x) * part) for x, y in zip(low, high))
     return GRADIENT[-1][1]
+
+
+class AdaptiveScale:
+    """Lernt, was auf dieser Leitung gerade normal ist, und verschiebt danach die Farbgrenzen.
+
+    Normal ist der Wert, unter dem 4 von 5 Pings der letzten 5 Minuten liegen. Grün reicht bis zum
+    1,5-Fachen davon, begrenzt auf GREEN_MIN bis GREEN_MAX. Verlorene Pings zählen nicht mit.
+    """
+    LEARN = 300               # Sekunden
+    WARMUP = 60               # vorher gilt die feste Skala
+    TAU = 10                  # so träge wandern die Grenzen (Sekunden)
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self._values = deque()
+        self._last = None
+        self._goal = self._green = float(GREEN_MAX)
+
+    @property
+    def green(self):
+        return round(self._green)
+
+    def add(self, sample, max_gap):
+        """Messung aufnehmen; nach einer langen Lücke (Standby) wird neu gelernt."""
+        if self._last is not None and sample.t - self._last > max_gap:
+            self.reset()
+        self._last = sample.t
+        if sample.ms is not None:
+            self._values.append((sample.t, sample.ms))
+        while self._values and self._values[0][0] < sample.t - self.LEARN:
+            self._values.popleft()
+        if len(self._values) < 10 or self._values[-1][0] - self._values[0][0] < self.WARMUP:
+            self._goal = float(GREEN_MAX)
+            return
+        ranked = sorted(ms for _, ms in self._values)
+        self._goal = max(GREEN_MIN, min(GREEN_MAX, 1.5 * ranked[int(len(ranked) * 0.8)]))
+
+    def step(self, dt):
+        """Grenzen ein Stück Richtung Ziel schieben, damit die Farbe nicht springt."""
+        self._green += (self._goal - self._green) * (1 - math.exp(-dt / self.TAU))
 
 
 def steady(shown, ms):
@@ -294,6 +346,7 @@ class Settings:
     size: float = 100            # Prozent, stufenlos
     click_through: bool = False
     smooth: int = 15             # Sekunden
+    adaptive: bool = True        # Farbskala passt sich der Leitung an
     show: str = "overlay"
     strip_side: str = "right"
     strip_width: int = 6
@@ -341,6 +394,7 @@ class Settings:
                               ("strip_width", STRIP_WIDTHS), ("strip_opacity", STRIP_OPACITIES)):
             if raw.get(name) in allowed:
                 setattr(s, name, raw[name])
+        s.adaptive = raw.get("adaptive") is not False
         s.click_through = raw.get("click_through") is True
         x, y = raw.get("x"), raw.get("y")
         if type(x) is int and type(y) is int:
