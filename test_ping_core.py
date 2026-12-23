@@ -127,6 +127,22 @@ class ZiehenTest(unittest.TestCase):
         self.assertEqual(pc.drag_size("se", 200, 40, 9000, 9000, 200, 40), pc.SIZE_MAX)
 
 
+class StreifenTest(unittest.TestCase):
+    def test_beruhigte_farbe(self):
+        for values, want in [([], "idle"), ([50], "good"), ([None], "dead"),
+                             ([50, 50, 900], "good"), ([50, 50, None], "good"),    # ein Ausreißer
+                             ([50, 900, 900], "bad"), ([50, None, None], "dead"),
+                             ([None, None, 50], "dead"), ([None, 50, 50], "good"),
+                             ([50, 300, None], "slow"), ([None] * 9 + [50, 100, 120], "mid")]:
+            self.assertEqual(pc.calm_level(values), want, values)
+
+    def test_lage(self):
+        area = (0, 0, 1920, 1020)
+        self.assertEqual(pc.strip_rect("right", 6, area), (1914, 0, 6, 1020))
+        self.assertEqual(pc.strip_rect("left", 6, area), (0, 0, 6, 1020))
+        self.assertEqual(pc.strip_rect("top", 6, area), (0, 0, 1920, 6))
+
+
 class SettingsTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -144,7 +160,8 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(pc.Settings.load(), pc.Settings())
 
     def test_speichern_und_laden(self):
-        s = pc.Settings(target="192.0.2.10", custom="heise.de", interval=5, opacity=70, size=137.4,
+        s = pc.Settings(target="192.0.2.10", custom="heise.de", interval=5, opacity=70, size=137.4, show="both",
+                        strip_side="left", strip_width=10, strip_opacity=40,
                         click_through=True, x=-300, y=12)
         s.save()
         self.assertEqual(pc.Settings.load(), s)
@@ -157,7 +174,8 @@ class SettingsTest(unittest.TestCase):
         self.assertTrue(glob.glob(pc.Settings.path() + ".bak-*"))
 
     def test_unsinnige_werte(self):
-        self.write(json.dumps({"target": "a b", "interval": 0, "opacity": 3, "size": 9999, "click_through": "ja",
+        self.write(json.dumps({"target": "a b", "interval": 0, "opacity": 3, "size": 9999, "show": "alles", "strip_side": 1,
+                               "strip_width": 500, "strip_opacity": [70], "click_through": "ja",
                                "x": "links", "y": 5, "fremd": 1}))
         self.assertEqual(pc.Settings.load(), pc.Settings())
 

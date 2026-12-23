@@ -1,6 +1,7 @@
 """Kern des Ping-Overlays: Ping, Statistik, Einstellungen. Ohne GUI."""
 import ctypes
 import json
+import math
 import os
 import queue
 import re
@@ -17,6 +18,10 @@ DEFAULT_TARGET = "1.1.1.1"
 INTERVALS = (1, 2, 5)
 OPACITIES = (100, 85, 70, 55)
 SIZES = (75, 100, 125, 150, 200)      # Schnellwahl der Größe im Menü, in Prozent
+SHOW = ("overlay", "strip", "both")   # was angezeigt wird
+STRIP_SIDES = ("right", "left", "top")
+STRIP_WIDTHS = (3, 6, 10, 16)         # echte Bildschirmpixel
+STRIP_OPACITIES = (100, 70, 40, 20)
 SIZE_MIN, SIZE_MAX = 60, 400          # Grenzen beim stufenlosen Ziehen
 
 # Status einer Messung
@@ -142,6 +147,18 @@ def level(ms):
     return "mid" if ms >= 80 else "good"
 
 
+def calm_level(values):
+    """Beruhigte Farbstufe für den Streifen: mittlerer Wert der letzten 3 Pings.
+
+    values: ms oder None (verloren). Ergebnis zusätzlich "idle" (noch nichts) und "dead" (Funkloch).
+    """
+    recent = sorted(math.inf if v is None else v for v in values[-3:])
+    if not recent:
+        return "idle"
+    middle = recent[len(recent) // 2]
+    return "dead" if middle == math.inf else level(middle)
+
+
 def loss_text(percent):
     """Aufgerundet anzeigen, damit ein einzelner Verlust nie als 0 % erscheint."""
     shown = 0 if percent <= 0 else max(1, round(percent))
@@ -226,6 +243,10 @@ class Settings:
     opacity: int = 85
     size: float = 100            # Prozent, stufenlos
     click_through: bool = False
+    show: str = "overlay"
+    strip_side: str = "right"
+    strip_width: int = 6
+    strip_opacity: int = 70
     x: int | None = None         # None = Standardposition oben rechts
     y: int | None = None
 
@@ -265,6 +286,10 @@ class Settings:
         size = raw.get("size")
         if type(size) in (int, float) and SIZE_MIN <= size <= SIZE_MAX:
             s.size = size
+        for name, allowed in (("show", SHOW), ("strip_side", STRIP_SIDES),
+                              ("strip_width", STRIP_WIDTHS), ("strip_opacity", STRIP_OPACITIES)):
+            if raw.get(name) in allowed:
+                setattr(s, name, raw[name])
         s.click_through = raw.get("click_through") is True
         x, y = raw.get("x"), raw.get("y")
         if type(x) is int and type(y) is int:
@@ -306,6 +331,14 @@ def drag_size(edge, w, h, dx, dy, base_w, base_h):
     if "n" in edge or "s" in edge:
         factors.append((h + (dy if "s" in edge else -dy)) / base_h)
     return round(max(SIZE_MIN, min(SIZE_MAX, max(factors) * 100)), 1)
+
+
+def strip_rect(side, width, area):
+    """(x, y, Breite, Höhe) des Streifens am Rand der Arbeitsfläche (links, oben, rechts, unten)."""
+    left, top, right, bottom = area
+    if side == "top":
+        return left, top, right - left, width
+    return (left if side == "left" else right - width), top, width, bottom - top
 
 
 def nearest_monitor(x, y, w, h, monitors):

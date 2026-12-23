@@ -22,6 +22,9 @@ RUN_VALUE = "PingOverlay"
 
 WIDTH, HEIGHT = 230, 44            # bei 100 % Skalierung
 EDGE = 6                           # so breit ist der Rand zum Ziehen der Größe
+PULSE_SECONDS = 1.6                # Dauer einmal Pulsieren im Funkloch
+SHOW_NAMES = {"overlay": "Overlay", "strip": "Streifen", "both": "Overlay und Streifen"}
+SIDE_NAMES = {"right": "rechter Rand", "left": "linker Rand", "top": "oberer Rand"}
 CURSORS = {"": "", "n": "size_ns", "s": "size_ns", "e": "size_we", "w": "size_we",
            "nw": "size_nw_se", "se": "size_nw_se", "ne": "size_ne_sw", "sw": "size_ne_sw"}
 SLOW_HINT = 1.5                    # ab so vielen Sekunden Warten "> 1,5 s" zeigen
@@ -82,6 +85,7 @@ IsWindow = _api(user32.IsWindow, B, H)
 FindWindow = _api(user32.FindWindowW, H, S, S)
 PostMessage = _api(user32.PostMessageW, B, H, U, W, L)
 EnumDisplayMonitors = _api(user32.EnumDisplayMonitors, B, wintypes.HDC, P, MONITORENUMPROC, L)
+SystemParametersInfo = _api(user32.SystemParametersInfoW, B, U, U, P, U)
 GetCursorPos = _api(user32.GetCursorPos, B, ctypes.POINTER(wintypes.POINT))
 RegisterWindowMessage = _api(user32.RegisterWindowMessageW, U, S)
 RegisterClass = _api(user32.RegisterClassW, wintypes.ATOM, ctypes.POINTER(WNDCLASS))
@@ -126,6 +130,34 @@ def monitor_rects():
 
     EnumDisplayMonitors(None, None, MONITORENUMPROC(callback), 0)
     return rects
+
+
+def work_area():
+    """Hauptbildschirm ohne Taskleiste."""
+    r = wintypes.RECT()
+    SystemParametersInfo(0x30, 0, ctypes.byref(r), 0)        # SPI_GETWORKAREA
+    return r.left, r.top, r.right, r.bottom
+
+
+def set_alpha(hwnd, percent):
+    SetLayeredWindowAttributes(hwnd, 0, round(percent * 2.55), 2)      # LWA_ALPHA
+
+
+def style_window(hwnd, click_through, percent):
+    """Werkzeugfenster ohne Fokus, wahlweise durchklickbar. Liefert True, wenn etwas zu ändern war.
+
+    tkinter überschreibt den Stil gelegentlich, darum wird das regelmäßig aufgerufen.
+    """
+    old = GetWindowLongPtr(hwnd, GWL_EXSTYLE)
+    new = (old | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED) & ~WS_EX_TRANSPARENT
+    if click_through:
+        new |= WS_EX_TRANSPARENT
+    if new == old:
+        return False
+    SetWindowLongPtr(hwnd, GWL_EXSTYLE, new)
+    # Bei 100 % setzt tkinter keinen Alphawert, dann bliebe das Fenster unsichtbar.
+    set_alpha(hwnd, percent)
+    return True
 
 
 def cursor_pos():
@@ -200,6 +232,7 @@ class Tray(threading.Thread):
         super().__init__(daemon=True, name="Tray")
         self.events = queue.Queue()
         self.ok = False                 # Symbol ist wirklich angelegt
+        self.failed = False             # Anlegen ist fehlgeschlagen (nicht nur: noch nicht versucht)
         self.hwnd = None
         self._state = ("idle", APP_NAME)
         self._icons = {}
@@ -220,7 +253,7 @@ class Tray(threading.Thread):
         try:
             self._run()
         except Exception:
-            self.ok = False
+            self.ok, self.failed = False, True
             log_error(traceback.format_exc())
 
     def _run(self):
@@ -249,6 +282,7 @@ class Tray(threading.Thread):
 
     def _add(self):
         self.ok = bool(ShellNotifyIcon(NIM_ADD, ctypes.byref(self._data())))
+        self.failed = not self.ok
         if self.ok:
             KillTimer(self.hwnd, 1)
         else:
@@ -284,12 +318,74 @@ class Tray(threading.Thread):
         return DefWindowProc(hwnd, msg, wparam, lparam)
 
 
+# ---------------------------------------------------------------- Streifen
+class Strip:
+    """Schmaler Farbstreifen am Bildschirmrand, immer durchklickbar."""
+
+    def __init__(self, root, cfg):
+        self.cfg = cfg
+        self.level = "idle"
+        self.shown = False
+        self._pulsing = False
+        self.win = tk.Toplevel(root, bg=COLORS["idle"])
+        self.win.withdraw()
+        self.win.title(APP_NAME + " Streifen")
+        self.win.overrideredirect(True)
+        self.win.attributes("-topmost", True)
+
+    @property
+    def hwnd(self):
+        return GetAncestor(self.win.winfo_id(), 2)
+
+    def show(self, shown):
+        self.shown = shown
+        if shown:
+            self.refresh()
+            self.win.deiconify()
+            self.win.update_idletasks()
+            self.refresh()
+        else:
+            self.win.withdraw()
+
+    def refresh(self):
+        """Lage, Stil und Vordergrund nachziehen (Taskleiste, Auflösung oder Einstellung geändert)."""
+        x, y, w, h = pc.strip_rect(self.cfg.strip_side, self.cfg.strip_width, work_area())
+        win = self.win
+        if (x, y, w, h) != (win.winfo_x(), win.winfo_y(), win.winfo_width(), win.winfo_height()):
+            win.geometry(f"{w}x{h}+{x}+{y}")
+            win.update_idletasks()
+        style_window(self.hwnd, True, self.cfg.strip_opacity)
+        if self.level != "dead":
+            set_alpha(self.hwnd, self.cfg.strip_opacity)
+        SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_KEEP)
+
+    def set_level(self, level):
+        if level != self.level:
+            self.level = level
+            self.win.configure(bg=COLORS["bad" if level == "dead" else level])
+            if self.shown:
+                set_alpha(self.hwnd, self.cfg.strip_opacity)
+        if level == "dead" and self.shown and not self._pulsing:
+            self._pulsing = True
+            self._pulse(time.monotonic())
+
+    def _pulse(self, start):
+        """Im Funkloch zwischen 30 und 100 % der eingestellten Deckkraft schwingen."""
+        if self.level != "dead" or not self.shown:
+            self._pulsing = False
+            return
+        wave = 0.5 + 0.5 * math.cos((time.monotonic() - start) * 2 * math.pi / PULSE_SECONDS)
+        set_alpha(self.hwnd, self.cfg.strip_opacity * (0.3 + 0.7 * wave))
+        self.win.after(50, self._pulse, start)
+
+
 # ---------------------------------------------------------------- Overlay
 class Overlay:
     def __init__(self, ping=pc.icmp_ping):
         self.cfg = pc.Settings.load()
         self.history = pc.History()
-        self.hidden = False
+        self.hidden = False             # beides über das Menü ausgeblendet
+        self.overlay_shown = False
         self.menu_open = False
         self.dialog = None
         self._drag = None               # beim Verschieben oder Ziehen: Zustand beim Anfassen
@@ -314,6 +410,7 @@ class Overlay:
         self.canvas.bind("<ButtonRelease-1>", self._drag_end)
         self.canvas.bind("<Button-3>", lambda e: self.show_menu(e.x_root, e.y_root))
 
+        self.strip = Strip(self.root, self.cfg)
         self.pinger = pc.Pinger(self.cfg.target, self.cfg.interval, ping)
         self.tray = Tray()
         self.place()
@@ -321,7 +418,7 @@ class Overlay:
         self.root.attributes("-alpha", self.cfg.opacity / 100)
         self.root.update_idletasks()
         self.apply_style()              # vor dem Anzeigen, sonst blitzt ein Taskleisten-Eintrag auf
-        self.show_window(front)
+        self.update_visibility(front)
         self.keep_on_top()
         self.tray.start()
         self.pinger.start()
@@ -341,19 +438,9 @@ class Overlay:
         return GetAncestor(self.root.winfo_id(), 2)      # GA_ROOT; tkinter kann es neu anlegen
 
     def apply_style(self):
-        """Fensterstil setzen. tkinter überschreibt ihn gelegentlich, darum wird er nachgeprüft."""
         hwnd = self.hwnd
-        old = GetWindowLongPtr(hwnd, GWL_EXSTYLE)
-        new = old | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED
         # Ohne Tray-Symbol käme man an ein durchklickbares Overlay nicht mehr heran.
-        if self.cfg.click_through and self.tray.ok:
-            new |= WS_EX_TRANSPARENT
-        else:
-            new &= ~WS_EX_TRANSPARENT
-        if new != old:
-            SetWindowLongPtr(hwnd, GWL_EXSTYLE, new)
-            # Bei 100 % setzt tkinter keinen Alphawert, dann bliebe das Fenster unsichtbar.
-            SetLayeredWindowAttributes(hwnd, 0, round(self.cfg.opacity * 2.55), 2)     # LWA_ALPHA
+        if style_window(hwnd, self.cfg.click_through and self.tray.ok, self.cfg.opacity):
             corner = ctypes.c_int(2)                     # runde Ecken (Windows 11)
             DwmSetWindowAttribute(hwnd, 33, ctypes.byref(corner), 4)
 
@@ -377,27 +464,55 @@ class Overlay:
         self.root.after(500, self.keep_on_top)
         if self.hidden and not self.tray.ok:
             self.set_hidden(False)
-        if self.hidden or self.menu_open or self._drag:
+        if self.menu_open or self._drag:
+            return
+        self.update_visibility()
+        if self.strip.shown:
+            self.strip.refresh()
+        if not self.overlay_shown:
             return
         self.place()
         self.apply_style()
         SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_KEEP)
 
-    def show_window(self, before=None):
-        """Einblenden, ohne dem gerade benutzten Programm den Fokus wegzunehmen."""
+    def update_visibility(self, before=None):
+        """Overlay und Streifen passend zur Einstellung ein- oder ausblenden.
+
+        Das gerade benutzte Programm (before) behält dabei den Fokus.
+        """
+        # Nur der Streifen wäre ohne Tray-Symbol nicht mehr bedienbar.
+        overlay = not self.hidden and (self.cfg.show != "strip" or self.tray.failed)
+        strip = not self.hidden and self.cfg.show != "overlay"
+        if before is None and (overlay, strip) == (self.overlay_shown, self.strip.shown):
+            return
         before = before or GetForegroundWindow()
-        self.root.deiconify()
-        self.root.update()
-        if before and IsWindow(before) and GetForegroundWindow() == self.hwnd:
+        if strip != self.strip.shown:
+            self.strip.show(strip)
+        if overlay != self.overlay_shown:
+            self.overlay_shown = overlay
+            if overlay:
+                self.root.deiconify()
+                self.root.update_idletasks()
+                self.apply_style()
+            else:
+                self.root.withdraw()
+        if before and IsWindow(before) and GetForegroundWindow() in (self.hwnd, self.strip.hwnd):
             SetForegroundWindow(before)
 
     def set_hidden(self, hidden):
         self.hidden = hidden
-        if hidden:
-            self.root.withdraw()
-        else:
-            self.show_window()
-            self.apply_style()
+        self.update_visibility()
+
+    def set_show(self, show):
+        self.cfg.show = show
+        self.update_visibility()
+        self.save()
+
+    def set_strip(self, name, value):
+        setattr(self.cfg, name, value)
+        if self.strip.shown:
+            self.strip.refresh()
+        self.save()
 
     # ---- Verschieben und am Rand ziehen
     def _edge(self, event):
@@ -483,7 +598,9 @@ class Overlay:
         loss = self.history.loss()
         self.tray.update(color, f"Ping {self.cfg.target}: {text}\n{pc.loss_text(loss)}")
         state = (text, color, tuple(s.ms for s in self.history.samples), self.cfg.target)
-        if state == self._drawn or self.hidden:
+        waiting = [None] if text.startswith(">") else []       # überfälliger Ping zählt als verloren
+        self.strip.set_level(pc.calm_level([s.ms for s in self.history.samples] + waiting))
+        if state == self._drawn or not self.overlay_shown:
             return
         self._drawn = state
         c, px = self.canvas, self.zoom
@@ -530,6 +647,14 @@ class Overlay:
         menu.add_separator()
 
         sub = tk.Menu(menu, **style)
+        chosen = var(tk.StringVar, self.cfg.show)
+        for value, label in SHOW_NAMES.items():
+            sub.add_radiobutton(label=label, value=value, variable=chosen,
+                                state="normal" if value != "strip" or self.tray.ok else "disabled",
+                                command=lambda v=value: self.set_show(v))
+        menu.add_cascade(label=f"Anzeige: {SHOW_NAMES[self.cfg.show]}", menu=sub)
+
+        sub = tk.Menu(menu, **style)
         chosen = var(tk.StringVar, self.cfg.target)
         entries = list(PRESETS)
         if self.cfg.custom and self.cfg.custom not in [p[1] for p in PRESETS]:
@@ -547,29 +672,44 @@ class Overlay:
             sub.add_radiobutton(label="jede Sekunde" if sec == 1 else f"alle {sec} Sekunden", value=sec,
                                 variable=chosen, command=lambda s=sec: self.set_interval(s))
         menu.add_cascade(label=f"Intervall: {self.cfg.interval} s", menu=sub)
+        menu.add_separator()
+
+        sub = tk.Menu(menu, **style)
+        groups = (("strip_side", tk.StringVar, SIDE_NAMES.items()),
+                  ("strip_width", tk.IntVar, [(v, f"{v} Pixel breit") for v in pc.STRIP_WIDTHS]),
+                  ("strip_opacity", tk.IntVar, [(v, f"{v} % Deckkraft") for v in pc.STRIP_OPACITIES]))
+        for name, kind, choices in groups:
+            chosen = var(kind, getattr(self.cfg, name))
+            for value, label in choices:
+                sub.add_radiobutton(label=label, value=value, variable=chosen,
+                                    command=lambda n=name, v=value: self.set_strip(n, v))
+            if name != "strip_opacity":
+                sub.add_separator()
+        menu.add_cascade(label=f"Streifen: {SIDE_NAMES[self.cfg.strip_side]}, {self.cfg.strip_width} px, "
+                               f"{self.cfg.strip_opacity} %", menu=sub)
 
         sub = tk.Menu(menu, **style)
         chosen = var(tk.IntVar, self.cfg.opacity)
         for value in pc.OPACITIES:
             sub.add_radiobutton(label=f"{value} %", value=value, variable=chosen,
                                 command=lambda v=value: self.set_opacity(v))
-        menu.add_cascade(label=f"Deckkraft: {self.cfg.opacity} %", menu=sub)
+        menu.add_cascade(label=f"Overlay-Deckkraft: {self.cfg.opacity} %", menu=sub)
 
         sub = tk.Menu(menu, **style)
         chosen = var(tk.IntVar, round(self.cfg.size))
         for value in pc.SIZES:
             sub.add_radiobutton(label=f"{value} %", value=value, variable=chosen,
                                 command=lambda v=value: self.set_size(v))
-        menu.add_cascade(label=f"Größe: {round(self.cfg.size)} %", menu=sub)
-        menu.add_separator()
+        menu.add_cascade(label=f"Overlay-Größe: {round(self.cfg.size)} %", menu=sub)
 
         needs_tray = "normal" if self.tray.ok else "disabled"
-        menu.add_checkbutton(label="Durchklickbar (zurück über Tray-Symbol)", state=needs_tray,
+        menu.add_checkbutton(label="Overlay durchklickbar (zurück über Tray-Symbol)", state=needs_tray,
                              variable=var(tk.BooleanVar, self.cfg.click_through),
                              command=self.toggle_click_through)
-        menu.add_command(label="Overlay einblenden" if self.hidden else "Overlay ausblenden",
+        menu.add_command(label="Overlay-Position zurücksetzen", command=self.reset_position)
+        menu.add_separator()
+        menu.add_command(label="Anzeige einblenden" if self.hidden else "Anzeige ausblenden",
                          state=needs_tray, command=lambda: self.set_hidden(not self.hidden))
-        menu.add_command(label="Position zurücksetzen", command=self.reset_position)
         menu.add_checkbutton(label="Mit Windows starten", variable=var(tk.BooleanVar, autostart_enabled()),
                              command=self.toggle_autostart)
         menu.add_separator()
@@ -585,7 +725,7 @@ class Overlay:
         # Ohne Vordergrund schließt Windows das Menü nicht, wenn man daneben klickt. Ein
         # ausgeblendetes Overlay kann ihn nicht bekommen, dann übernimmt ein unsichtbares Fenster.
         helper = None
-        if self.hidden:
+        if not self.overlay_shown:
             helper = tk.Toplevel(self.root)
             helper.overrideredirect(True)
             helper.attributes("-alpha", 0)
