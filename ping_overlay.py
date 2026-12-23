@@ -74,6 +74,7 @@ W, L, S, P = wintypes.WPARAM, wintypes.LPARAM, wintypes.LPCWSTR, ctypes.c_void_p
 GetAncestor = _api(user32.GetAncestor, H, H, U)
 GetWindowLongPtr = _api(user32.GetWindowLongPtrW, ctypes.c_ssize_t, H, I)
 SetWindowLongPtr = _api(user32.SetWindowLongPtrW, ctypes.c_ssize_t, H, I, ctypes.c_ssize_t)
+SetLayeredWindowAttributes = _api(user32.SetLayeredWindowAttributes, B, H, D, ctypes.c_ubyte, D)
 SetWindowPos = _api(user32.SetWindowPos, B, H, H, I, I, I, I, U)
 GetForegroundWindow = _api(user32.GetForegroundWindow, H)
 SetForegroundWindow = _api(user32.SetForegroundWindow, B, H)
@@ -351,6 +352,8 @@ class Overlay:
             new &= ~WS_EX_TRANSPARENT
         if new != old:
             SetWindowLongPtr(hwnd, GWL_EXSTYLE, new)
+            # Bei 100 % setzt tkinter keinen Alphawert, dann bliebe das Fenster unsichtbar.
+            SetLayeredWindowAttributes(hwnd, 0, round(self.cfg.opacity * 2.55), 2)     # LWA_ALPHA
             corner = ctypes.c_int(2)                     # runde Ecken (Windows 11)
             DwmSetWindowAttribute(hwnd, 33, ctypes.byref(corner), 4)
 
