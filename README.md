@@ -168,3 +168,7 @@ Fast jede Version war die Antwort auf eine Rückmeldung:
 - Manche WLANs blockieren Pings. Dann steht dort „keine Antwort“, obwohl Webseiten laden.
 - Bei aktivem VPN mit vollem Tunnel enthält der Wert den Umweg über den VPN-Server.
 - Gemessen wird nur über IPv4.
+
+## Lizenz
+
+[MIT](LICENSE): Du darfst den Code frei nutzen, ändern und weitergeben, solange der Lizenztext dabei bleibt.
