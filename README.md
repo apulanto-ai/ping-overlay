@@ -88,7 +88,7 @@ Die Farben gehen stufenlos ineinander über, es gibt keine harten Grenzen. Die S
 | Gutes Netz, um 60 ms | 99 ms | 185 ms | 330 ms | 528 ms |
 | Sehr gutes Netz, um 20 ms | 60 ms | 112 ms | 200 ms | 320 ms |
 
-Die Werte sind Beispiele. Maßstab ist der Ping, unter dem vier von fünf Messungen liegen; Grün reicht bis zum 1,5-Fachen davon, mindestens bis 60 und höchstens bis 150 ms. In der ersten Minute gilt die Skala aus dem Bild. Im Menü lässt sie sich auch fest einstellen.
+Die Werte sind Beispiele. Maßstab ist der Ping, unter dem vier von fünf Messungen liegen; Grün reicht bis zum 1,5-Fachen davon, mindestens bis 60 und höchstens bis 150 ms. In der ersten Minute gilt die Skala aus dem Bild. In den Einstellungen lässt sie sich auch fest einstellen.
 
 **Ruhig statt nervös.** Mobiles Netz schwankt von Sekunde zu Sekunde. Zahl und Farbe folgen deshalb dem Median der letzten 15 Sekunden, einzelne Ausreißer ändern nichts. Ein Funkloch wird davon getrennt erkannt und ist nach etwa 5 Sekunden sichtbar. Der Zeitraum ist von 5 bis 60 Sekunden einstellbar.
 
@@ -109,19 +109,27 @@ Danach im Ordner `Ping Overlay.pyw` doppelklicken. Neben der Uhr erscheint ein f
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/bilder/menue.png" alt="Menü mit Anzeige, Ziel, Intervall, Beruhigung, Farbskala, Streifen und Overlay-Einstellungen"></td>
+    <td width="45%"><img src="docs/bilder/menue.png" alt="Menü mit aktuellem Ping, Auswahl Fenster, Streifen oder Beides, Anzeige ausblenden, Einstellungen und Beenden"></td>
     <td valign="top">
       <b>Verschieben:</b> in der Mitte anfassen und ziehen<br><br>
       <b>Größe ändern:</b> am Rand oder an einer Ecke ziehen<br><br>
       <b>Menü öffnen:</b> Rechtsklick auf das Overlay oder Klick auf den Punkt neben der Uhr<br><br>
-      <b>Anzeige:</b> Overlay, Streifen oder beides<br><br>
-      <b>Ziel:</b> 1.1.1.1, 8.8.8.8 oder eine eigene Adresse<br><br>
-      <b>Beruhigung:</b> 5, 15, 30 oder 60 Sekunden<br><br>
-      <b>Farbskala:</b> dynamisch oder fest, mit Anzeige der aktuellen Grün-Grenze<br><br>
-      <b>Mit Windows starten:</b> anfangs aus. Wird der Ordner verschoben, danach neu anhaken
+      <b>Anzeige wählen:</b> direkt im Menü. „Fenster“ ist das Overlay mit der Zahl
     </td>
   </tr>
 </table>
+
+Alles Weitere steht unter **Einstellungen …** und wirkt sofort:
+
+<p align="center"><img src="docs/bilder/einstellungen.png" alt="Einstellungsfenster mit den Bereichen Anzeige, Messung, Fenster, Streifen und Programm" width="90%"></p>
+
+| Bereich | Was du dort einstellst |
+|---|---|
+| **Anzeige** | Was zu sehen ist, wie ruhig es wirkt, ob sich die Farbgrenzen anpassen |
+| **Messung** | Ziel (Cloudflare, Google oder eine eigene Adresse) und Abstand der Pings |
+| **Fenster** | Größe, Deckkraft, Klicks durchlassen, Platz zurücksetzen |
+| **Streifen** | Rand, Breite, Deckkraft |
+| **Programm** | Mit Windows starten (anfangs aus; wird der Ordner verschoben, danach neu einschalten) |
 
 Ein zweiter Doppelklick auf die Datei blendet eine ausgeblendete Anzeige wieder ein. Einstellungen und ein Fehlerprotokoll liegen in `%APPDATA%\PingOverlay\`.
 
@@ -139,8 +147,9 @@ flowchart LR
 |---|---|
 | `Ping Overlay.pyw` | Starter ohne Konsolenfenster |
 | `ping_core.py` | Ping, Statistik, Farbskala, Einstellungen; ohne Oberfläche |
-| `ping_overlay.py` | Overlay, Streifen, Menü, Tray-Symbol |
-| `test_ping_core.py` | 44 automatische Tests: `python -m unittest` |
+| `ping_overlay.py` | Overlay, Streifen, Tray-Symbol |
+| `ping_menu.py` | Menü und Einstellungsfenster, selbst gezeichnet |
+| `test_*.py` | 48 automatische Tests: `python -m unittest` |
 
 - **Nur Standardbibliothek:** tkinter für die Fenster, `ctypes` für die Windows-Funktionen.
 - **Kein `ping.exe`:** Gemessen wird direkt über die Windows-Funktion `IcmpSendEcho`, ohne Adminrechte.
@@ -163,6 +172,7 @@ Fast jede Version war die Antwort auf eine Rückmeldung:
 | 1.0.5 | Insgesamt zu unruhig | Median und fließende Farben |
 | 1.0.6 | 130 ms sollen noch grün sein | Farbskala verschoben |
 | 1.0.7 | Bei sehr guten Werten sollen sich die Grenzen anpassen | Farbskala lernt, was gerade normal ist |
+| 1.0.8 | Das Menü soll professioneller und verständlicher werden | Kurzes Menü und eigenes Einstellungsfenster |
 
 **Was dabei half**
 

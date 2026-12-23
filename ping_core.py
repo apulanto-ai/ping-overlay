@@ -12,6 +12,7 @@ from collections import deque
 from ctypes import wintypes
 from dataclasses import asdict, dataclass
 
+VERSION = "1.0.8"
 TIMEOUT_MS = 3000        # im Zug kommen auch sehr späte Antworten vor
 WINDOW = 30              # so viele Messungen zählen für Verlust und Balken
 DEFAULT_TARGET = "1.1.1.1"

@@ -13,6 +13,7 @@ import winreg
 from ctypes import wintypes
 
 import ping_core as pc
+import ping_menu as pm
 
 APP_NAME = "Ping-Overlay"
 TRAY_CLASS = "PingOverlayTray"
@@ -23,17 +24,12 @@ RUN_VALUE = "PingOverlay"
 WIDTH, HEIGHT = 230, 44            # bei 100 % Skalierung
 EDGE = 6                           # so breit ist der Rand zum Ziehen der Größe
 PULSE_SECONDS = 1.6                # Dauer einmal Pulsieren im Funkloch
-SHOW_NAMES = {"overlay": "Overlay", "strip": "Streifen", "both": "Overlay und Streifen"}
-SIDE_NAMES = {"right": "rechter Rand", "left": "linker Rand", "top": "oberer Rand"}
 CURSORS = {"": "", "n": "size_ns", "s": "size_ns", "e": "size_we", "w": "size_we",
            "nw": "size_nw_se", "se": "size_nw_se", "ne": "size_ne_sw", "sw": "size_ne_sw"}
 OVERDUE = 1.5                      # ab so vielen Sekunden Warten gilt ein Ping als überfällig
 BG, FG, DIM, FRAME = "#15181d", "#e8eaed", "#8b929c", "#2c323a"
 IDLE_RGB, BAD_RGB = (0x6b, 0x72, 0x80), pc.GRADIENT[-1][1]
 COLORS = {"good": "#3ddc84", "mid": "#f5d547", "slow": "#ff9f43", "bad": "#ff4d4f", "idle": "#6b7280"}
-
-PRESETS = (("Internet – Cloudflare (1.1.1.1)", "1.1.1.1"),
-           ("Internet – Google (8.8.8.8)", "8.8.8.8"))
 
 
 # ---------------------------------------------------------------- Windows-API
@@ -394,8 +390,8 @@ class Overlay:
         self.scale_colors = pc.AdaptiveScale()
         self.hidden = False             # beides über das Menü ausgeblendet
         self.overlay_shown = False
-        self.menu_open = False
-        self.dialog = None
+        self.menu = self.settings = None        # offenes Menü und Einstellungsfenster
+        self.view = "…", COLORS["idle"]         # gezeigter Text und Farbe, auch für Menü und Einstellungen
         self._drag = None               # beim Verschieben oder Ziehen: Zustand beim Anfassen
         self._drawn = None
         self._pending = None            # Startzeit des laufenden Pings
@@ -409,6 +405,7 @@ class Overlay:
         self.root.report_callback_exception = lambda *exc: log_error(
             "".join(traceback.format_exception(*exc)))
         self.scale = self.root.winfo_fpixels("1i") / 96
+        self.ui = pm.Ui(self.root, self.scale)
         self.w, self.h = self.zoom(WIDTH), self.zoom(HEIGHT)
         self.root.overrideredirect(True)
         self.root.configure(bg=BG)
@@ -436,7 +433,7 @@ class Overlay:
         self.poll()
 
     def px(self, value):
-        """Maß an die Bildschirmskalierung anpassen (Menü, Dialog, Abstände)."""
+        """Maß an die Bildschirmskalierung anpassen (Ränder, Abstände)."""
         return round(value * self.scale)
 
     def zoom(self, value):
@@ -475,7 +472,9 @@ class Overlay:
         self.root.after(500, self.keep_on_top)
         if self.hidden and not self.tray.ok:
             self.set_hidden(False)
-        if self.menu_open or self._drag:
+        if self.settings:
+            self.settings.refresh()
+        if self.menu or self._drag:             # das Menü soll über dem Overlay bleiben
             return
         self.update_visibility()
         if self.strip.shown:
@@ -584,7 +583,7 @@ class Overlay:
                 max_gap = pc.TIMEOUT_MS / 1000 + self.cfg.interval + 12
                 self.history.add(sample, max_gap)
                 self.scale_colors.add(sample, max_gap)
-        while not self.menu_open:
+        while True:
             try:
                 event = self.tray.events.get_nowait()
             except queue.Empty:
@@ -594,6 +593,10 @@ class Overlay:
             else:
                 self.set_hidden(False)
         self.draw()
+        if self.menu:
+            self.menu.refresh()
+        if self.settings:
+            self.settings.status.refresh()
 
     def waiting(self):
         """Ist der laufende Ping überfällig? Ein inzwischen abgeholtes Ergebnis zählt nicht doppelt."""
@@ -627,6 +630,7 @@ class Overlay:
         text, level, target, dead = self.current()
         self._rgb = pc.fade(self._rgb, target, dt)
         color = hex_color(self._rgb)
+        self.view = text, color
         self.strip.set_state(color, dead)
         recent = self.history.recent
         loss = self.history.loss()
@@ -663,140 +667,20 @@ class Overlay:
         c.create_text(self.w - px(11), px(35), text=pc.loss_text(loss), anchor="e",
                       fill=COLORS[lost] if loss else DIM, font=("Segoe UI", -px(11)))
 
-    # ---- Menü
-    def build_menu(self):
-        style = dict(tearoff=0, bg="#39414c", fg=FG, activebackground="#566273", activeforeground=FG,
-                     disabledforeground="#9aa2ad", selectcolor=FG, bd=0, font=("Segoe UI", -self.px(13)))
-        menu = tk.Menu(self.root, **style)
-        # Variablen am Menü festhalten, sonst räumt Python sie weg und die Häkchen fehlen
-        menu.vars = []
-
-        def var(kind, value):
-            menu.vars.append(kind(self.root, value))
-            return menu.vars[-1]
-
-        stats = self.history.stats()
-        head = "Noch keine Antwort" if stats is None else f"Ø {stats[0]} ms · Min {stats[1]} · Max {stats[2]}"
-        # Infozeilen ohne Befehl; "disabled" würde Windows als unscharfen Relieftext zeichnen
-        menu.add_command(label=head)
-        menu.add_command(label=f"{pc.loss_text(self.history.loss())} (Pings: {len(self.history.recent)})")
-        menu.add_separator()
-
-        sub = tk.Menu(menu, **style)
-        chosen = var(tk.StringVar, self.cfg.show)
-        for value, label in SHOW_NAMES.items():
-            sub.add_radiobutton(label=label, value=value, variable=chosen,
-                                state="normal" if value != "strip" or self.tray.ok else "disabled",
-                                command=lambda v=value: self.set_show(v))
-        menu.add_cascade(label=f"Anzeige: {SHOW_NAMES[self.cfg.show]}", menu=sub)
-
-        sub = tk.Menu(menu, **style)
-        chosen = var(tk.StringVar, self.cfg.target)
-        entries = list(PRESETS)
-        if self.cfg.custom and self.cfg.custom not in [p[1] for p in PRESETS]:
-            entries.append((self.cfg.custom, self.cfg.custom))
-        for label, target in entries:
-            sub.add_radiobutton(label=label, value=target, variable=chosen,
-                                command=lambda t=target: self.set_target(t))
-        sub.add_separator()
-        sub.add_command(label="Eigene Adresse …", command=lambda: self.root.after(50, self.ask_target))
-        menu.add_cascade(label=f"Ziel: {self.cfg.target}", menu=sub)
-
-        sub = tk.Menu(menu, **style)
-        chosen = var(tk.IntVar, self.cfg.interval)
-        for sec in pc.INTERVALS:
-            sub.add_radiobutton(label="jede Sekunde" if sec == 1 else f"alle {sec} Sekunden", value=sec,
-                                variable=chosen, command=lambda s=sec: self.set_interval(s))
-        menu.add_cascade(label=f"Intervall: {self.cfg.interval} s", menu=sub)
-
-        sub = tk.Menu(menu, **style)
-        chosen = var(tk.IntVar, self.cfg.smooth)
-        for sec in pc.SMOOTH:
-            hint = {pc.SMOOTH[0]: " (lebhaft)", pc.SMOOTH[-1]: " (sehr ruhig)"}.get(sec, "")
-            sub.add_radiobutton(label=f"{sec} Sekunden{hint}", value=sec, variable=chosen,
-                                command=lambda s=sec: self.set_smooth(s))
-        menu.add_cascade(label=f"Beruhigung: {self.cfg.smooth} s", menu=sub)
-
-        sub = tk.Menu(menu, **style)
-        chosen = var(tk.BooleanVar, self.cfg.adaptive)
-        for value, label in ((True, "dynamisch (lernt, was gerade normal ist)"),
-                             (False, f"fest (Grün bis {pc.GREEN_MAX} ms)")):
-            sub.add_radiobutton(label=label, value=value, variable=chosen,
-                                command=lambda v=value: self.set_adaptive(v))
-        menu.add_cascade(label=f"Farbskala: {'dynamisch' if self.cfg.adaptive else 'fest'}, "
-                               f"Grün bis {self.green} ms", menu=sub)
-        menu.add_separator()
-
-        sub = tk.Menu(menu, **style)
-        groups = (("strip_side", tk.StringVar, SIDE_NAMES.items()),
-                  ("strip_width", tk.IntVar, [(v, f"{v} Pixel breit") for v in pc.STRIP_WIDTHS]),
-                  ("strip_opacity", tk.IntVar, [(v, f"{v} % Deckkraft") for v in pc.STRIP_OPACITIES]))
-        for name, kind, choices in groups:
-            chosen = var(kind, getattr(self.cfg, name))
-            for value, label in choices:
-                sub.add_radiobutton(label=label, value=value, variable=chosen,
-                                    command=lambda n=name, v=value: self.set_strip(n, v))
-            if name != "strip_opacity":
-                sub.add_separator()
-        menu.add_cascade(label=f"Streifen: {SIDE_NAMES[self.cfg.strip_side]}, {self.cfg.strip_width} px, "
-                               f"{self.cfg.strip_opacity} %", menu=sub)
-
-        sub = tk.Menu(menu, **style)
-        chosen = var(tk.IntVar, self.cfg.opacity)
-        for value in pc.OPACITIES:
-            sub.add_radiobutton(label=f"{value} %", value=value, variable=chosen,
-                                command=lambda v=value: self.set_opacity(v))
-        menu.add_cascade(label=f"Overlay-Deckkraft: {self.cfg.opacity} %", menu=sub)
-
-        sub = tk.Menu(menu, **style)
-        chosen = var(tk.IntVar, round(self.cfg.size))
-        for value in pc.SIZES:
-            sub.add_radiobutton(label=f"{value} %", value=value, variable=chosen,
-                                command=lambda v=value: self.set_size(v))
-        menu.add_cascade(label=f"Overlay-Größe: {round(self.cfg.size)} %", menu=sub)
-
-        needs_tray = "normal" if self.tray.ok else "disabled"
-        menu.add_checkbutton(label="Overlay durchklickbar (zurück über Tray-Symbol)", state=needs_tray,
-                             variable=var(tk.BooleanVar, self.cfg.click_through),
-                             command=self.toggle_click_through)
-        menu.add_command(label="Overlay-Position zurücksetzen", command=self.reset_position)
-        menu.add_separator()
-        menu.add_command(label="Anzeige einblenden" if self.hidden else "Anzeige ausblenden",
-                         state=needs_tray, command=lambda: self.set_hidden(not self.hidden))
-        menu.add_checkbutton(label="Mit Windows starten", variable=var(tk.BooleanVar, autostart_enabled()),
-                             command=self.toggle_autostart)
-        menu.add_separator()
-        menu.add_command(label="Beenden", command=self.quit)
-        return menu
+    # ---- Menü und Einstellungen
+    monitors = staticmethod(monitor_rects)
+    autostart_enabled = staticmethod(autostart_enabled)
 
     def show_menu(self, x, y):
-        if self.menu_open:
-            return
-        self.menu_open = True
-        before = GetForegroundWindow()
-        menu = self.build_menu()
-        # Ohne Vordergrund schließt Windows das Menü nicht, wenn man daneben klickt. Ein
-        # ausgeblendetes Overlay kann ihn nicht bekommen, dann übernimmt ein unsichtbares Fenster.
-        helper = None
-        if not self.overlay_shown:
-            helper = tk.Toplevel(self.root)
-            helper.overrideredirect(True)
-            helper.attributes("-alpha", 0)
-            helper.geometry(f"1x1+{x}+{y}")
-            helper.update_idletasks()
-        owner = GetAncestor(helper.winfo_id(), 2) if helper else self.hwnd
-        try:
-            SetForegroundWindow(owner)
-            menu.tk_popup(x, y)
-        finally:
-            menu.grab_release()
-            self.menu_open = False
-            # Fokus nur zurückgeben, wenn ihn nicht schon ein angeklicktes Fenster hat
-            if before and IsWindow(before) and GetForegroundWindow() in (None, owner):
-                SetForegroundWindow(before)
-            if helper:
-                helper.destroy()
-            self.root.after(2000, menu.destroy)      # erst nach dem Menübefehl aufräumen
+        if self.menu:
+            self.menu.close()
+        self.menu = pm.Menu(self, self.ui, x, y)
+
+    def open_settings(self):
+        if self.settings:
+            self.settings.show()
+        else:
+            self.settings = pm.SettingsWindow(self, self.ui)
 
     def set_target(self, target):
         self.cfg.target = target
@@ -855,47 +739,6 @@ class Overlay:
             set_autostart(not autostart_enabled())
         except OSError:
             log_error(traceback.format_exc())
-
-    def ask_target(self):
-        if self.dialog and self.dialog.winfo_exists():
-            self.dialog.focus_force()
-            return
-        win = self.dialog = tk.Toplevel(self.root, bg=BG, padx=self.px(16), pady=self.px(14))
-        win.title("Eigene Adresse")
-        win.resizable(False, False)
-        win.attributes("-topmost", True)
-        font = ("Segoe UI", -self.px(13))
-        tk.Label(win, text="IPv4-Adresse oder Name, der gepingt werden soll:", bg=BG, fg=FG,
-                 font=font).pack(anchor="w")
-        entry = tk.Entry(win, bg="#242a32", fg=FG, insertbackground=FG, relief="flat", width=34, font=font)
-        entry.insert(0, self.cfg.custom)
-        entry.select_range(0, "end")
-        entry.pack(fill="x", pady=self.px(8), ipady=self.px(4))
-        hint = tk.Label(win, text="", bg=BG, fg=COLORS["bad"], font=font)
-        hint.pack(anchor="w")
-
-        def accept(_event=None):
-            target = pc.clean_target(entry.get())
-            if target is None:
-                hint.configure(text="Das ist keine gültige Adresse.")
-                return
-            self.cfg.custom = target
-            win.destroy()
-            self.set_target(target)
-
-        row = tk.Frame(win, bg=BG)
-        row.pack(anchor="e", pady=(self.px(6), 0))
-        for text, command in (("Abbrechen", win.destroy), ("Übernehmen", accept)):
-            tk.Button(row, text=text, command=command, bg="#2c343e", fg=FG, activebackground="#36404d",
-                      activeforeground=FG, relief="flat", padx=self.px(12), pady=self.px(3),
-                      font=font).pack(side="left", padx=(self.px(8), 0))
-        win.bind("<Return>", accept)
-        win.bind("<Escape>", lambda e: win.destroy())
-        win.update_idletasks()
-        win.geometry(f"+{(win.winfo_screenwidth() - win.winfo_reqwidth()) // 2}"
-                     f"+{(win.winfo_screenheight() - win.winfo_reqheight()) // 3}")
-        win.focus_force()
-        entry.focus_set()
 
     def quit(self):
         self.pinger.stop()
