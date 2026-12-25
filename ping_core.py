@@ -1,5 +1,6 @@
 """Kern des Ping-Overlays: Ping, Statistik, Einstellungen. Ohne GUI."""
 import ctypes
+import http.client
 import json
 import math
 import os
@@ -11,8 +12,9 @@ import time
 from collections import deque
 from ctypes import wintypes
 from dataclasses import asdict, dataclass
+from urllib.parse import urlsplit
 
-VERSION = "1.0.9"
+VERSION = "1.1.0"
 TIMEOUT_MS = 3000        # im Zug kommen auch sehr späte Antworten vor
 WINDOW = 30              # so viele Messungen zählen für Verlust und Balken
 DEFAULT_TARGET = "1.1.1.1"
@@ -24,11 +26,32 @@ SHOW = ("overlay", "strip", "both")   # was angezeigt wird
 STRIP_SIDES = ("right", "left", "top", "frame")   # frame: links, oben und rechts
 STRIP_WIDTHS = (1, 2, 3, 6, 10, 16)         # echte Bildschirmpixel
 STRIP_OPACITIES = (100, 70, 40, 20)
+
+# Tempo: kleiner Speedtest und Webseiten-Test
+SPEED_MINUTES = (1, 3, 10)            # Abstand der Speedtests
+SPEED_MB_PER_HOUR = {1: 90, 3: 30, 10: 9}       # höchstens, für den Hinweis in den Einstellungen
+DOWN_BYTES, UP_BYTES = 1_000_000, 500_000       # Obergrenze je Messung
+SPEED_SECONDS = 2.0                   # und spätestens nach so vielen Sekunden Schluss
+FULL_SECONDS = 1.0                    # kam alles schneller an, ist die Leitung womöglich noch schneller
+DOWN_URL = "https://speed.cloudflare.com/__down?bytes={}"
+UP_URL = "https://speed.cloudflare.com/__up"
+WEB_URL = "http://cp.cloudflare.com/generate_204"
+WEB_EVERY, WEB_RETRY = 30, 10         # Sekunden; nach einem Fehlschlag früher nachsehen
+NET_TIMEOUT = 5                       # Sekunden für Verbindungsaufbau und jede einzelne Antwort
+BUSY_MBIT, BUSY_SECONDS = 1.0, 5      # so viel eigener Verkehr verschiebt den Speedtest
+BUSY_RETRY = 15                       # dann so viele Sekunden später erneut versuchen
+SPEED_FIRST = 10                      # erster Speedtest so viele Sekunden nach dem Einschalten
+# Mbit/s, ab denen es grün, gelb, orange ist; beim letzten Wert ganz rot. Upload: die Hälfte.
+DOWN_LEVELS = (5, 2, 0.5, 0.2)
+UP_LEVELS = tuple(v / 2 for v in DOWN_LEVELS)
+WEB_OK, WEB_PORTAL, WEB_FAIL = "ok", "portal", "fail"
+USER_AGENT = "Ping-Overlay"
 SIZE_MIN, SIZE_MAX = 60, 400          # Grenzen beim stufenlosen Ziehen
 
 # Status einer Messung
 OK, NO_REPLY, NO_NET, NO_NAME = "ok", "timeout", "nonet", "noname"
 STATUS_TEXT = {NO_REPLY: "keine Antwort", NO_NET: "kein Netz", NO_NAME: "Name unbekannt"}
+WEB_TEXT = {"portal": "WLAN-Login", "noweb": "Web gestört"}     # kurz: muss neben die Balken passen
 
 
 # ---------------------------------------------------------------- Ping (ICMP)
@@ -333,6 +356,383 @@ class Pinger(threading.Thread):
             return None
 
 
+# ---------------------------------------------------------------- Tempo (Speedtest und Webseiten)
+def _connect(url, timeout):
+    parts = urlsplit(url)
+    cls = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
+    path = parts.path + ("?" + parts.query if parts.query else "")
+    return cls(parts.hostname, parts.port, timeout=timeout), path or "/"
+
+
+def http_download(url, max_bytes=DOWN_BYTES, max_seconds=SPEED_SECONDS, timeout=NET_TIMEOUT):
+    """Höchstens max_bytes oder max_seconds lang laden. Liefert (Bytes, Sekunden ab der Antwort, Bytes)."""
+    conn, path = _connect(url, timeout)
+    try:
+        conn.request("GET", path, headers={"User-Agent": USER_AGENT})
+        response = conn.getresponse()
+        if response.status != 200:
+            raise OSError(f"HTTP {response.status}")
+        start, got = time.perf_counter(), 0
+        while got < max_bytes and time.perf_counter() - start < max_seconds:
+            chunk = response.read1(min(65536, max_bytes - got))
+            if not chunk:
+                break
+            got += len(chunk)
+        return got, time.perf_counter() - start, got
+    finally:
+        conn.close()
+
+
+class _TcpInfo(ctypes.Structure):
+    _fields_ = [("State", ctypes.c_int), ("Mss", wintypes.ULONG), ("ConnectionTimeMs", ctypes.c_uint64),
+                ("TimestampsEnabled", ctypes.c_ubyte), ("RttUs", wintypes.ULONG), ("MinRttUs", wintypes.ULONG),
+                ("BytesInFlight", wintypes.ULONG), ("Cwnd", wintypes.ULONG), ("SndWnd", wintypes.ULONG),
+                ("RcvWnd", wintypes.ULONG), ("RcvBuf", wintypes.ULONG), ("BytesOut", ctypes.c_uint64),
+                ("BytesIn", ctypes.c_uint64), ("BytesReordered", wintypes.ULONG),
+                ("BytesRetrans", wintypes.ULONG), ("FastRetrans", wintypes.ULONG), ("DupAcksIn", wintypes.ULONG),
+                ("TimeoutEpisodes", wintypes.ULONG), ("SynRetrans", ctypes.c_ubyte)]
+
+
+_ws2 = ctypes.WinDLL("ws2_32", use_last_error=True)
+_ws2.WSAIoctl.argtypes = [ctypes.c_size_t, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p,
+                          wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p, ctypes.c_void_p]
+_ws2.WSAIoctl.restype = ctypes.c_int
+SIO_TCP_INFO = 0xD8000027
+
+
+def tcp_acked(sock):
+    """Bytes, deren Ankunft die Gegenseite schon bestätigt hat, oder None (ältere Windows-Versionen)."""
+    version, info, size = wintypes.DWORD(0), _TcpInfo(), wintypes.DWORD()
+    if _ws2.WSAIoctl(sock.fileno(), SIO_TCP_INFO, ctypes.byref(version), 4, ctypes.byref(info),
+                     ctypes.sizeof(info), ctypes.byref(size), None, None) != 0:
+        return None
+    return info.BytesOut - info.BytesInFlight
+
+
+SEND_GUESS = 65536                    # ohne TCP-Auskunft: so viel steckt geschätzt noch in Puffern
+
+
+def http_upload(url, max_bytes=UP_BYTES, max_seconds=SPEED_SECONDS, timeout=NET_TIMEOUT):
+    """Höchstens max_bytes oder max_seconds lang senden. Liefert (Bytes, Sekunden, gesendet).
+
+    Kommt die Antwort rechtzeitig, ist alles angekommen. Sonst zählt, was die Gegenseite per TCP
+    bestätigt hat: Was nur losgeschickt wurde, steckt womöglich noch in einem Puffer unterwegs.
+    """
+    conn, path = _connect(url, timeout)
+    block = b"0" * 16384
+    sent = 0
+    try:
+        conn.connect()
+        sock = conn.sock
+        base = tcp_acked(sock)
+        conn.putrequest("POST", path)
+        conn.putheader("User-Agent", USER_AGENT)
+        conn.putheader("Content-Type", "application/octet-stream")
+        conn.putheader("Content-Length", str(max_bytes))
+        conn.endheaders()
+        start = time.perf_counter()
+        try:
+            while sent < max_bytes:
+                left = max_seconds - (time.perf_counter() - start)
+                if left <= 0:
+                    raise TimeoutError
+                sock.settimeout(left + 0.1)             # einzelnes Senden überzieht die Grenze nicht weit
+                piece = block[:max_bytes - sent]
+                conn.send(piece)
+                sent += len(piece)
+            sock.settimeout(max(0.05, max_seconds - (time.perf_counter() - start)) + 0.1)
+            response = conn.getresponse()               # kommt erst, wenn alles angekommen ist
+            response.read()
+            if response.status != 200:
+                raise OSError(f"HTTP {response.status}")
+            return max_bytes, time.perf_counter() - start, sent
+        except TimeoutError:
+            seconds = time.perf_counter() - start
+            acked = tcp_acked(sock)
+            if acked is None or base is None:
+                acked = sent - SEND_GUESS
+            else:
+                acked -= base
+            return max(0, min(sent, acked)), seconds, sent
+    finally:
+        conn.close()
+
+
+def web_check(url=WEB_URL, timeout=NET_TIMEOUT):
+    """Laden Webseiten? WEB_OK, WEB_PORTAL (eine Anmeldeseite antwortet statt der leeren Seite) oder WEB_FAIL."""
+    try:
+        conn, path = _connect(url, timeout)
+        try:
+            conn.request("GET", path, headers={"User-Agent": USER_AGENT})
+            response = conn.getresponse()
+            response.read(65536)
+            return WEB_OK if response.status == 204 else WEB_PORTAL
+        finally:
+            conn.close()
+    except (OSError, http.client.HTTPException):
+        return WEB_FAIL
+
+
+def mbit(size, seconds):
+    return size * 8 / max(seconds, 0.05) / 1e6
+
+
+@dataclass
+class Speed:
+    down: float | None          # Mbit/s, None = Messung fehlgeschlagen
+    up: float | None
+    down_more: bool             # alles kam schneller als FULL_SECONDS an: womöglich noch mehr
+    up_more: bool
+    t: float                    # time.monotonic() am Ende
+
+
+def speed_test(down=http_download, up=http_upload):
+    """Download und Upload messen. Liefert (Speed, verbrauchte Bytes)."""
+    values, used = [], 0
+    for measure, url, limit in ((down, DOWN_URL.format(DOWN_BYTES), DOWN_BYTES), (up, UP_URL, UP_BYTES)):
+        try:
+            size, seconds, moved = measure(url)
+            used += moved
+            values += [mbit(size, seconds), size >= limit and seconds < FULL_SECONDS]
+        except (OSError, http.client.HTTPException, ValueError):
+            values += [None, False]
+    return Speed(values[0], values[2], values[1], values[3], time.monotonic()), used
+
+
+def speed_ms(value, levels):
+    """Tempo in Mbit/s auf die feste Farbskala in ms abbilden (logarithmisch zwischen den Stufen)."""
+    marks = [ms for ms, _ in GRADIENT]
+    if value >= levels[0]:
+        return float(marks[0])
+    for (a, b), (ma, mb) in zip(zip(levels, levels[1:]), zip(marks, marks[1:])):
+        if value >= b:
+            part = math.log(a / value) / math.log(a / b)
+            return ma * (mb / ma) ** part
+    return float(marks[-1])
+
+
+def speed_text(value, more=False):
+    if value is None:
+        return "–"
+    shown = (f"{value:.2f}" if value < 1 else f"{value:.1f}" if value < 10 else str(round(value))).replace(".", ",")
+    return ("≥ " if more else "") + shown
+
+
+class NetState:
+    """Ergebnisse von Speedtest und Webseiten-Test, ausgewertet für Farbe und Anzeige."""
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.speeds = deque(maxlen=2)
+        self.web = None
+        self.web_fails = 0
+
+    def add_web(self, result):
+        self.web_fails = self.web_fails + 1 if result == WEB_FAIL else 0
+        self.web = result
+
+    def web_problem(self):
+        """None, "portal" oder "noweb" (zweimal in Folge keine Antwort)."""
+        if self.web == WEB_PORTAL:
+            return "portal"
+        return "noweb" if self.web_fails >= 2 else None
+
+    def add_speed(self, speed):
+        if speed.down is not None or speed.up is not None:
+            self.speeds.append(speed)
+
+    @staticmethod
+    def fresh_for(minutes):
+        return 2.5 * minutes * 60 + 30
+
+    def fresh(self, now, minutes):
+        return [s for s in self.speeds if now - s.t <= self.fresh_for(minutes)]
+
+    def latest(self, now, minutes):
+        fresh = self.fresh(now, minutes)
+        return fresh[-1] if fresh else None
+
+    def speed_ms(self, now, minutes):
+        """Wert auf der festen Farbskala. Schlechter wird es erst nach zwei schlechten Messungen in Folge."""
+        values = []
+        for s in self.fresh(now, minutes):
+            down = GRADIENT[0][0] if s.down is None else speed_ms(s.down, DOWN_LEVELS)
+            up = GRADIENT[0][0] if s.up is None else speed_ms(s.up, UP_LEVELS)
+            values.append(max(down, up))
+        values += [float(GRADIENT[0][0])] * (2 - len(values))
+        return min(values)
+
+
+_MAX_IF = 256
+
+
+class _IfRow(ctypes.Structure):
+    _fields_ = [("wszName", wintypes.WCHAR * 256), ("dwIndex", wintypes.DWORD), ("dwType", wintypes.DWORD),
+                ("dwMtu", wintypes.DWORD), ("dwSpeed", wintypes.DWORD), ("dwPhysAddrLen", wintypes.DWORD),
+                ("bPhysAddr", ctypes.c_ubyte * 8), ("dwAdminStatus", wintypes.DWORD),
+                ("dwOperStatus", wintypes.DWORD), ("dwLastChange", wintypes.DWORD),
+                ("dwInOctets", wintypes.DWORD), ("dwInUcastPkts", wintypes.DWORD),
+                ("dwInNUcastPkts", wintypes.DWORD), ("dwInDiscards", wintypes.DWORD),
+                ("dwInErrors", wintypes.DWORD), ("dwInUnknownProtos", wintypes.DWORD),
+                ("dwOutOctets", wintypes.DWORD), ("dwOutUcastPkts", wintypes.DWORD),
+                ("dwOutNUcastPkts", wintypes.DWORD), ("dwOutDiscards", wintypes.DWORD),
+                ("dwOutErrors", wintypes.DWORD), ("dwOutQLen", wintypes.DWORD),
+                ("dwDescrLen", wintypes.DWORD), ("bDescr", ctypes.c_ubyte * 256)]
+
+
+_ip.GetIfTable.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.ULONG), wintypes.BOOL]
+_ip.GetIfTable.restype = wintypes.DWORD
+
+
+_WWAN = (243, 244)                    # Mobilfunkmodems haben oft keine MAC-Adresse
+
+
+def net_counters():
+    """Empfangene plus gesendete Bytes je Netzwerkschnittstelle: {Index: (Gruppe, Bytes mod 2**32)}.
+
+    Windows führt jeden Adapter mehrfach (Treiber und Filterschichten) mit demselben Verkehr. Einträge
+    mit derselben MAC-Adresse bilden darum eine Gruppe. Tunnel wie VPNs haben keine MAC und zählen
+    nicht, ihr Verkehr läuft ohnehin noch einmal über den echten Adapter.
+    """
+    size = wintypes.ULONG(4 + ctypes.sizeof(_IfRow) * _MAX_IF)
+    buf = ctypes.create_string_buffer(size.value)
+    if _ip.GetIfTable(buf, ctypes.byref(size), False) != 0:
+        return {}
+    count = min(int.from_bytes(buf.raw[:4], "little"), _MAX_IF)
+    result = {}
+    for r in (_IfRow * count).from_buffer_copy(buf.raw, 4) if count else []:
+        mac = bytes(r.bPhysAddr[:min(r.dwPhysAddrLen, 8)])
+        if mac.strip(b"\0"):
+            group = mac.hex()
+        elif r.dwType in _WWAN:
+            group = f"#{r.dwIndex}"
+        else:
+            continue
+        result[r.dwIndex] = group, (r.dwInOctets + r.dwOutOctets) % 2 ** 32
+    return result
+
+
+class Traffic:
+    """Eigener Verkehr der letzten Sekunden aus den Zählern der Netzwerkkarte."""
+
+    def __init__(self, counters=net_counters):
+        self._counters = counters
+        self._last, self._since, self._steps = {}, None, deque()     # Zähler erst bei restart() lesen
+
+    def restart(self, now=None):
+        """Neu anfangen, z. B. nach dem eigenen Speedtest, damit dessen Bytes nicht mitzählen."""
+        self._last = self._counters()
+        self._since = now
+        self._steps = deque()
+
+    def sample(self, now):
+        current = self._counters()
+        groups = {}
+        for i, (group, value) in current.items():
+            if i in self._last:
+                groups[group] = max(groups.get(group, 0), (value - self._last[i][1]) % 2 ** 32)
+        delta = sum(groups.values())
+        self._last = current
+        if self._since is None:
+            self._since = now
+        else:
+            self._steps.append((now, delta))
+        while self._steps and self._steps[0][0] < now - BUSY_SECONDS:
+            self._steps.popleft()
+
+    def busy(self, now):
+        if self._since is None or now - self._since < BUSY_SECONDS - 1.5:
+            return False                    # noch zu wenig gesehen
+        seconds = min(BUSY_SECONDS, now - self._since)
+        return mbit(sum(d for _, d in self._steps), seconds) > BUSY_MBIT
+
+
+class NetTester(threading.Thread):
+    """Webseiten-Test und Speedtest im Hintergrund. Ergebnisse liegen als ("web", …) oder ("speed", Speed) in `results`.
+
+    `dead` setzt die Anzeige im Funkloch; dann ruht der Speedtest. Der Webseiten-Test läuft weiter,
+    weil er WLAN-Anmeldeseiten auch dann erkennt, wenn kein Ping durchkommt.
+    """
+
+    def __init__(self, speed=False, minutes=1, web=True, test=speed_test, check=web_check,
+                 counters=net_counters, every=None):
+        super().__init__(daemon=True, name="NetTester")
+        self.results = queue.Queue()
+        self.dead = False
+        self.busy = False               # Speedtest wegen eigenen Verkehrs verschoben
+        self.measuring = False
+        self.used = 0                   # Bytes aller Speedtests seit dem Start
+        self._test, self._check = test, check
+        self._traffic = Traffic(counters)
+        self._fresh_traffic = True      # Zähler neu ansetzen, sobald der Speedtest (wieder) läuft
+        self._every = every             # nur für Tests: Abstand in Sekunden statt Minuten
+        self._speed, self._minutes, self._web = speed, minutes, web
+        self._next_speed = time.monotonic() + SPEED_FIRST
+        self._next_web = time.monotonic()
+        self._lock = threading.Lock()
+        self._wake = threading.Event()
+        self._stop_flag = False
+
+    def configure(self, speed=None, minutes=None, web=None):
+        with self._lock:
+            now = time.monotonic()
+            if speed is not None and speed != self._speed:
+                self._speed = speed
+                self._next_speed = now + SPEED_FIRST
+                self._fresh_traffic = True
+            if minutes is not None:
+                self._minutes = minutes
+                self._next_speed = min(self._next_speed, now + self._period())
+            if web is not None and web != self._web:
+                self._web = web
+                self._next_web = now
+        self._wake.set()
+
+    def _period(self):
+        return self._every if self._every is not None else self._minutes * 60
+
+    def stop(self):
+        self._stop_flag = True
+        self._wake.set()
+
+    def run(self):
+        while not self._stop_flag:
+            self._wake.clear()
+            now = time.monotonic()
+            with self._lock:
+                speed, web = self._speed, self._web
+                due_web, due_speed = now >= self._next_web, now >= self._next_speed
+                fresh, self._fresh_traffic = self._fresh_traffic and speed, self._fresh_traffic and not speed
+            if fresh:
+                self._traffic.restart(now)
+            elif speed:
+                self._traffic.sample(now)       # nur nötig, solange der Speedtest an ist
+            if web and due_web:
+                result = self._check()
+                with self._lock:
+                    self._next_web = time.monotonic() + (WEB_EVERY if result == WEB_OK else WEB_RETRY)
+                self.results.put(("web", result))
+            if speed and due_speed and not self.dead:
+                self.busy = self._traffic.busy(now)
+                if self.busy:
+                    with self._lock:
+                        self._next_speed = now + BUSY_RETRY
+                else:
+                    self.measuring = True
+                    result, used = self._test()
+                    self.measuring = False
+                    self.used += used
+                    end = time.monotonic()
+                    self._traffic.restart(end)
+                    with self._lock:
+                        self._next_speed = end + self._period()
+                    if speed:
+                        self.results.put(("speed", result))
+            self._wake.wait(1.0)
+
+
 # ---------------------------------------------------------------- Einstellungen
 def data_dir():
     return os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "PingOverlay")
@@ -352,6 +752,9 @@ class Settings:
     strip_side: str = "right"
     strip_width: int = 6
     strip_opacity: int = 70
+    speed: bool = False          # Speedtest kostet Datenvolumen, darum ab Werk aus
+    speed_minutes: int = 1
+    web: bool = True             # Webseiten-Test, wenige Bytes
     x: int | None = None         # None = Standardposition oben rechts
     y: int | None = None
 
@@ -392,11 +795,14 @@ class Settings:
         if type(size) in (int, float) and SIZE_MIN <= size <= SIZE_MAX:
             s.size = size
         for name, allowed in (("smooth", SMOOTH), ("show", SHOW), ("strip_side", STRIP_SIDES),
-                              ("strip_width", STRIP_WIDTHS), ("strip_opacity", STRIP_OPACITIES)):
+                              ("strip_width", STRIP_WIDTHS), ("strip_opacity", STRIP_OPACITIES),
+                              ("speed_minutes", SPEED_MINUTES)):
             if raw.get(name) in allowed:
                 setattr(s, name, raw[name])
         s.adaptive = raw.get("adaptive") is not False
         s.click_through = raw.get("click_through") is True
+        s.speed = raw.get("speed") is True
+        s.web = raw.get("web") is not False
         x, y = raw.get("x"), raw.get("y")
         if type(x) is int and type(y) is int:
             s.x, s.y = x, y

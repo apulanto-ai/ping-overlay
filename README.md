@@ -85,6 +85,25 @@ Die Farben gehen stufenlos ineinander über. Die Skala ist auf unterwegs ausgele
 
 **Ruhig statt nervös.** Mobiles Netz schwankt von Sekunde zu Sekunde. Zahl und Farbe zeigen deshalb den mittleren Wert der letzten 15 Sekunden (einstellbar von 5 bis 60). Ein Funkloch wird getrennt erkannt und ist nach etwa 5 Sekunden sichtbar.
 
+## Tempo und Webseiten
+
+Ein guter Ping heißt noch nicht, dass auch Daten fließen. Im Zug antwortet das Netz oft flott und lädt trotzdem kaum etwas. Darum gibt es zwei Zusatzprüfungen:
+
+**Speedtest (ab Werk aus).** Lädt und sendet regelmäßig ein kleines Stück Daten und zeigt das Tempo in einer zusätzlichen Zeile. Die Farbe richtet sich dann nach dem Schlechtesten aus Ping, Download und Upload: Grün ab 5 Mbit/s beim Laden und ab 2,5 Mbit/s beim Senden. Erst zwei langsame Messungen in Folge färben um, ein einzelner Ausreißer nicht.
+
+<table>
+  <tr>
+    <td><img src="docs/bilder/zustand-tempo-gut.png" alt="Overlay grün, 64 ms, darunter Download mindestens 24 Mbit/s und Upload 5,4 Mbit/s"></td>
+    <td><img src="docs/bilder/zustand-tempo-langsam.png" alt="Overlay gelb bei gutem Ping, weil der Download nur 1,2 und der Upload 0,4 Mbit/s schafft"></td>
+  </tr>
+</table>
+
+Jede Messung lädt höchstens 1 MB und sendet höchstens 0,5 MB, beides nach spätestens 2 Sekunden beendet. Bei einer Messung pro Minute sind das bis zu 90 MB pro Stunde, deshalb lässt sich der Abstand auf 3 oder 10 Minuten verlängern. Wer gerade selbst viel lädt oder im Funkloch steckt, bekommt keinen Speedtest dazwischen. Schnelle Leitungen erkennt der kleine Test nicht mehr genau, dort steht dann zum Beispiel „≥ 24 Mbit/s“.
+
+**Webseiten-Test (ab Werk an).** Fragt alle 30 Sekunden mit wenigen Bytes, ob Webseiten laden. Antwortet stattdessen eine Anmeldeseite, wie im Zug- oder Hotel-WLAN vor dem Einloggen, steht „WLAN-Login“ in der Anzeige. Kommt zweimal nichts zurück, steht dort „Web gestört“.
+
+Beide Prüfungen fragen bei Cloudflare an (`speed.cloudflare.com`, `cp.cloudflare.com`), wie der Ping an 1.1.1.1.
+
 ## Loslegen
 
 **Voraussetzung:** Windows 11 und Python mit tkinter (getestet mit 3.14). Weitere Pakete sind nicht nötig.
@@ -122,6 +141,7 @@ Alles Weitere steht unter **Einstellungen …** und wirkt sofort:
 | **Messung** | Ziel (Cloudflare, Google oder eine eigene Adresse) und Abstand der Pings |
 | **Fenster** | Größe, Deckkraft, Klicks durchlassen, Platz zurücksetzen |
 | **Streifen** | Rand oder Rahmen, Breite (1 bis 16 Pixel), Deckkraft |
+| **Tempo** | Speedtest an oder aus und wie oft, letzte Messung, Webseiten-Test |
 | **Programm** | Mit Windows starten (anfangs aus; wird der Ordner verschoben, danach neu einschalten) |
 
 Ein zweiter Doppelklick auf die Datei blendet eine ausgeblendete Anzeige wieder ein. Einstellungen und ein Fehlerprotokoll liegen in `%APPDATA%\PingOverlay\`.
@@ -134,18 +154,19 @@ flowchart LR
     B --> C["Overlay<br>Zahl und Balken"]
     B --> D["Streifen<br>nur Farbe"]
     B --> E["Tray-Symbol<br>eigener Thread"]
+    F["Tempo-Thread<br>Speedtest, Webseiten-Test"] -->|Queue| B
 ```
 
 | Datei | Inhalt |
 |---|---|
 | `Ping Overlay.pyw` | Starter ohne Konsolenfenster |
-| `ping_core.py` | Ping, Statistik, Farbskala, Einstellungen; ohne Oberfläche |
+| `ping_core.py` | Ping, Speedtest, Statistik, Farbskala, Einstellungen; ohne Oberfläche |
 | `ping_overlay.py` | Overlay, Streifen, Tray-Symbol |
 | `ping_menu.py` | Menü und Einstellungsfenster, selbst gezeichnet |
-| `test_*.py` | 49 automatische Tests: `python -m unittest` |
+| `test_*.py` | 75 automatische Tests: `python -m unittest` |
 
-- **Schlank:** nur die Python-Standardbibliothek. Gemessen wird direkt über die Windows-Funktion `IcmpSendEcho`, ohne `ping.exe` und ohne Adminrechte.
-- **Sparsam:** Das Overlay brauchte im Test unter 1 % CPU und rund 34 MB RAM. Der Datenverbrauch liegt geschätzt bei 0,5 bis 1 MB pro Stunde.
+- **Schlank:** nur die Python-Standardbibliothek. Gemessen wird direkt über die Windows-Funktion `IcmpSendEcho`, ohne `ping.exe` und ohne Adminrechte. Beim Upload zählt nur, was die Gegenseite per TCP bestätigt hat; was noch in einem Puffer steckt, täuscht kein Tempo vor.
+- **Sparsam:** Das Programm braucht rund 1 bis 2 % eines Prozessorkerns und rund 45 MB RAM. Ping und Webseiten-Test verbrauchen zusammen unter 1 MB Daten pro Stunde, der Speedtest je nach Abstand bis zu 90 MB.
 - **Stört nicht:** Overlay und Streifen stehen nicht in der Taskleiste, und Klicks auf das Overlay nehmen deinem Programm den Tastaturfokus nicht weg.
 
 ## Vibe Coding
@@ -164,6 +185,7 @@ Dieses Projekt ist im Gespräch entstanden. **apulanto** hatte die Idee, traf di
 | 1.0.7 | Bei sehr guten Werten sollen sich die Grenzen anpassen | Farbskala lernt, was gerade normal ist |
 | 1.0.8 | Das Menü soll professioneller und verständlicher werden | Kurzes Menü und eigenes Einstellungsfenster |
 | 1.0.9 | Der Streifen soll wie ein umgedrehtes U um den Bildschirm laufen, gern noch schmaler | Rahmen links, oben und rechts, Breite ab 1 Pixel |
+| 1.1.0 | Nicht nur nach dem Ping richten, sondern auch nach einem kleinen Speedtest | Speedtest im Hintergrund und Webseiten-Test |
 
 Am meisten half das Messen: Für die ruhigere Anzeige wurde eine Minute echter Pings aufgezeichnet. Der Wert sprang ständig zwischen etwa 50 und 135 ms und damit über die damalige Grenze zwischen Grün und Gelb. Daraus entstanden der mittlere Wert und die fließenden Farben.
 
@@ -177,6 +199,7 @@ Am meisten half das Messen: Für die ruhigere Anzeige wurde eine Minute echter P
 - Bei aktivem VPN mit vollem Tunnel enthält der Wert den Umweg über den VPN-Server.
 - Bleibt das Netz länger schlechter, aber unter 150 ms, gilt das der mitlernenden Farbskala nach ein bis zwei Minuten als normal.
 - Gemessen wird nur über IPv4.
+- Der Speedtest ist bewusst klein. Er sagt verlässlich, ob es für normales Arbeiten reicht, aber nicht, wie schnell eine schnelle Leitung wirklich ist.
 
 ## Lizenz
 

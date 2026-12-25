@@ -341,6 +341,23 @@ class Status(tk.Canvas):
         self.itemconfigure("line", text=line)
 
 
+class Note(tk.Canvas):
+    """Eine Zeile Text, die sich nachzieht. content() liefert (Text, Farbe)."""
+
+    def __init__(self, parent, ui, width, content):
+        super().__init__(parent, width=width, height=ui.px(22), bg=parent["bg"], highlightthickness=0, bd=0)
+        self.content = content
+        self.create_text(ui.px(10), ui.px(11), anchor="w", font=ui.font(12), tags="text")
+        self._shown = None
+        self.refresh()
+
+    def refresh(self):
+        shown = text, color = self.content()
+        if shown != self._shown:
+            self._shown = shown
+            self.itemconfigure("text", text=text, fill=color)
+
+
 # ---------------------------------------------------------------- Menü
 class Menu:
     """Kurzes Menü am Mauszeiger. Schließt sich bei Klick daneben, Fensterwechsel oder Esc."""
@@ -358,8 +375,10 @@ class Menu:
         body = tk.Frame(win, bg=CARD)
         body.pack(padx=px(8), pady=px(8))
 
-        self.controls = [
-            Status(body, ui, width, self._status),
+        self.controls = [Status(body, ui, width, self._status)]
+        if app.cfg.speed:
+            self.controls.append(Note(body, ui, width, lambda: (app.speed_summary(), SOFT)))
+        self.controls += [
             Segments(body, ui, width, SHOW_NAMES, lambda: app.cfg.show, self._show,
                      lambda v: v != "strip" or app.tray.ok),
             Entry(body, ui, width, "\ue890" if app.hidden else "\ued1a",
@@ -484,6 +503,7 @@ class SettingsWindow:
                                   ("Messung", "\uec4a", self._page_ping),
                                   ("Fenster", "\ue737", self._page_window),
                                   ("Streifen", "\ue90d", self._page_strip),
+                                  ("Tempo", "\ue896", self._page_speed),
                                   ("Programm", "\ue713", self._page_app)):
             page = self.pages[name] = tk.Frame(self.body, bg=PAGE)
             tk.Label(page, text=name, bg=PAGE, fg=TEXT, font=ui.font(22, True), bd=0, padx=0, pady=0).pack(anchor="w")
@@ -544,6 +564,14 @@ class SettingsWindow:
     def _status(self):
         text, color = self.app.view
         return color, text, "", f"Ziel: {self.app.cfg.target}"
+
+    def _speed_note(self):
+        app, cfg = self.app, self.app.cfg
+        if not cfg.speed:
+            return "Aus. Die Anzeige richtet sich nur nach dem Ping.", SOFT
+        used = app.tester.used / 1e6
+        used = f"{used:.1f}".replace(".", ",") if used < 10 else str(round(used))
+        return f"{app.speed_summary()}. Seit dem Start verbraucht: {used} MB.", SOFT
 
     # ---- Bausteine
     def _label(self, parent, content, width, size=12):
@@ -710,6 +738,24 @@ class SettingsWindow:
                  [(v, f"{v} %") for v in sorted(pc.STRIP_OPACITIES)])):
             self._choice(page, title, text, options, lambda n=name: getattr(cfg, n),
                          lambda v, n=name: app.set_strip(n, v))
+
+    def _page_speed(self, page):
+        app, cfg = self.app, self.app.cfg
+        self._intro(page, "Wie schnell Daten kommen und gehen, und ob Webseiten laden.")
+        self._card(page, "Speedtest",
+                   "Lädt und sendet regelmäßig ein kleines Stück Daten. Die Farbe richtet sich dann auch "
+                   "nach dem Tempo: Grün ab 5 Mbit/s beim Laden und 2,5 beim Senden.",
+                   lambda head: Switch(head, self.ui, lambda: cfg.speed, lambda: app.set_speed(not cfg.speed)))
+        self._choice(page, "Wie oft?",
+                     lambda: (f"Höchstens etwa {pc.SPEED_MB_PER_HOUR[cfg.speed_minutes]} MB pro Stunde. "
+                              "Bei viel eigenem Verkehr und im Funkloch wird nicht gemessen.", SOFT),
+                     [(m, "Jede Minute" if m == 1 else f"Alle {m} Minuten") for m in pc.SPEED_MINUTES],
+                     lambda: cfg.speed_minutes, app.set_speed_minutes, lambda v: cfg.speed)
+        self._card(page, "Letzte Messung", self._speed_note)
+        self._card(page, "Webseiten-Test",
+                   "Fragt alle 30 Sekunden mit wenigen Bytes, ob Webseiten laden. Erkennt auch WLAN-Anmeldeseiten, "
+                   "zum Beispiel im Zug.",
+                   lambda head: Switch(head, self.ui, lambda: cfg.web, lambda: app.set_web(not cfg.web)))
 
     def _page_app(self, page):
         app = self.app

@@ -22,6 +22,7 @@ RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_VALUE = "PingOverlay"
 
 WIDTH, HEIGHT = 230, 44            # bei 100 % Skalierung
+SPEED_LINE = 18                    # so viel höher mit Speedtest
 EDGE = 6                           # so breit ist der Rand zum Ziehen der Größe
 PULSE_SECONDS = 1.6                # Dauer einmal Pulsieren im Funkloch
 CURSORS = {"": "", "n": "size_ns", "s": "size_ns", "e": "size_we", "w": "size_we",
@@ -404,7 +405,7 @@ class Strip:
 
 # ---------------------------------------------------------------- Overlay
 class Overlay:
-    def __init__(self, ping=pc.icmp_ping):
+    def __init__(self, ping=pc.icmp_ping, test=pc.speed_test, check=pc.web_check, counters=pc.net_counters):
         self.cfg = pc.Settings.load()
         self.history = pc.History()
         self.scale_colors = pc.AdaptiveScale()
@@ -426,7 +427,7 @@ class Overlay:
             "".join(traceback.format_exception(*exc)))
         self.scale = self.root.winfo_fpixels("1i") / 96
         self.ui = pm.Ui(self.root, self.scale)
-        self.w, self.h = self.zoom(WIDTH), self.zoom(HEIGHT)
+        self.w, self.h = self.zoom(WIDTH), self.zoom(self.height)
         self.root.overrideredirect(True)
         self.root.configure(bg=BG)
         self.root.attributes("-topmost", True)
@@ -440,6 +441,8 @@ class Overlay:
 
         self.strip = Strip(self.root, self.cfg)
         self.pinger = pc.Pinger(self.cfg.target, self.cfg.interval, ping)
+        self.net = pc.NetState()
+        self.tester = pc.NetTester(self.cfg.speed, self.cfg.speed_minutes, self.cfg.web, test, check, counters)
         self.tray = Tray()
         self.place()
         self.draw()
@@ -450,11 +453,17 @@ class Overlay:
         self.keep_on_top()
         self.tray.start()
         self.pinger.start()
+        self.tester.start()
         self.poll()
 
     def px(self, value):
         """Maß an die Bildschirmskalierung anpassen (Ränder, Abstände)."""
         return round(value * self.scale)
+
+    @property
+    def height(self):
+        """Höhe des Fensters bei 100 %, mit Speedtest eine Zeile mehr."""
+        return HEIGHT + (SPEED_LINE if self.cfg.speed else 0)
 
     def zoom(self, value):
         """Wie px, zusätzlich mit der eingestellten Größe (alles im Overlay selbst)."""
@@ -564,7 +573,7 @@ class Overlay:
         if not edge:
             self.move(f"+{x + dx}+{y + dy}")
             return
-        size = pc.drag_size(edge, w, h, dx, dy, WIDTH * self.scale, HEIGHT * self.scale)
+        size = pc.drag_size(edge, w, h, dx, dy, WIDTH * self.scale, self.height * self.scale)
         if size == self.cfg.size or not (dx or dy):
             return
         self._apply_size(size)
@@ -605,6 +614,15 @@ class Overlay:
                 self.scale_colors.add(sample, max_gap)
         while True:
             try:
+                kind, result = self.tester.results.get_nowait()
+            except queue.Empty:
+                break
+            if kind == "web" and self.cfg.web:
+                self.net.add_web(result)
+            elif kind == "speed" and self.cfg.speed:
+                self.net.add_speed(result)
+        while True:
+            try:
                 event = self.tray.events.get_nowait()
             except queue.Empty:
                 break
@@ -630,34 +648,67 @@ class Overlay:
         return self.scale_colors.green if self.cfg.adaptive else pc.GREEN_MAX
 
     def current(self):
-        """(Text, Stufe, Zielfarbe, Funkloch) aus dem beruhigten Verlauf."""
+        """(Text, Stufe, Zielfarbe, Funkloch, Zahl rot) aus dem beruhigten Verlauf und dem Tempo."""
         state, ms, color_ms = self.history.calm(self.cfg.smooth, self.waiting())
+        self.tester.dead = state == "dead"          # im Funkloch ruht der Speedtest
         self._shown_ms = None if ms is None else pc.steady(self._shown_ms, ms)
         ms = self._shown_ms
-        if state == "idle":
-            return "…", "idle", IDLE_RGB, False
+        problem = self.net.web_problem() if self.cfg.web else None
+        if state == "idle" and not problem:
+            return "…", "idle", IDLE_RGB, False, False
+        if problem == "portal" or (problem and state != "dead"):
+            return pc.WEB_TEXT[problem], "bad", BAD_RGB, True, True
         if state == "dead":
             lost = next((s for s in reversed(self.history.samples) if s.ms is None), None)
-            return pc.STATUS_TEXT[lost.status if lost else pc.NO_REPLY], "bad", BAD_RGB, True
-        return ("< 1 ms" if ms == 0 else f"{ms} ms"), pc.level(color_ms, self.green), \
-            pc.gradient(color_ms, self.green), False
+            return pc.STATUS_TEXT[lost.status if lost else pc.NO_REPLY], "bad", BAD_RGB, True, True
+        # Alles auf die feste Skala umrechnen; es zählt das Schlechteste aus Ping, Download und Upload.
+        value = ping = color_ms * pc.GREEN_MAX / self.green
+        if self.cfg.speed:
+            value = max(ping, self.net.speed_ms(time.monotonic(), self.cfg.speed_minutes))
+        return ("< 1 ms" if ms == 0 else f"{ms} ms"), pc.level(value), pc.gradient(value), False, \
+            pc.level(ping) == "bad"
+
+    def speed_line(self):
+        """((Text, Stufe) für Download, (Text, Stufe) für Upload) oder (Hinweis, None)."""
+        latest = self.net.latest(time.monotonic(), self.cfg.speed_minutes)
+        if latest is None:
+            if self.tester.dead:
+                return "Tempo: wartet aufs Netz", None
+            if self.tester.busy:
+                return "Tempo: wartet, die Leitung ist belegt", None
+            return "Tempo wird gemessen …", None
+        parts = []
+        for arrow, value, more, levels in (("↓", latest.down, latest.down_more, pc.DOWN_LEVELS),
+                                           ("↑", latest.up, latest.up_more, pc.UP_LEVELS)):
+            level = "idle" if value is None else pc.level(pc.speed_ms(value, levels))
+            parts.append((f"{arrow} {pc.speed_text(value, more)} Mbit/s", level))
+        return tuple(parts)
+
+    def speed_summary(self):
+        """Eine Zeile für Menü, Einstellungen und Tray-Symbol."""
+        line = self.speed_line()
+        return line[0] if line[1] is None else f"{line[0][0]} · {line[1][0]}"
 
     def draw(self):
         now = time.monotonic()
         dt = min(0.5, now - self._faded)
         self._faded = now
         self.scale_colors.step(dt)
-        text, level, target, dead = self.current()
+        text, level, target, dead, red = self.current()
         self._rgb = pc.fade(self._rgb, target, dt)
         color = hex_color(self._rgb)
         self.view = text, color
         self.strip.set_state(color, dead)
         recent = self.history.recent
         loss = self.history.loss()
-        self.tray.update(level, f"Ping {self.cfg.target}: {text}\n{pc.loss_text(loss)}")
+        tip = f"Ping {self.cfg.target}: {text}\n{pc.loss_text(loss)}"
+        speed = self.speed_line() if self.cfg.speed else None
+        if speed:
+            tip += "\n" + self.speed_summary()
+        self.tray.update(level, tip)
         if not self.overlay_shown:
             return
-        state = (text, level, self.green, [(s.t, s.ms) for s in recent])
+        state = (text, level, red, self.green, [(s.t, s.ms) for s in recent], speed, self.h)
         if state == self._drawn:
             self.canvas.itemconfigure("dot", fill=color)      # nur die Farbe blendet weiter
             return
@@ -668,7 +719,7 @@ class Overlay:
         # Als Zeichen statt create_oval, weil nur Text geglättet wird
         c.create_text(px(17), px(21), text="●", fill=color, font=("Segoe UI", -px(18)), tags="dot")
         big = len(text) <= 8
-        c.create_text(px(29), px(22), text=text, anchor="w", fill=COLORS["bad"] if level == "bad" else FG,
+        c.create_text(px(29), px(22), text=text, anchor="w", fill=COLORS["bad"] if red else FG,
                       font=("Segoe UI Semibold", -px(20 if big else 13)))
 
         # Balkenbreite als Kommazahl, damit der Verlauf bei jeder Größe gleich viel Platz einnimmt
@@ -686,6 +737,16 @@ class Overlay:
         lost = "bad" if loss >= 10 else "slow"
         c.create_text(self.w - px(11), px(35), text=pc.loss_text(loss), anchor="e",
                       fill=COLORS[lost] if loss else DIM, font=("Segoe UI", -px(11)))
+        if speed:
+            c.create_line(px(9), px(45), self.w - px(9), px(45), fill=FRAME)
+            font = ("Segoe UI", -px(11))
+            if speed[1] is None:
+                c.create_text(px(11), px(53), text=speed[0], anchor="w", fill=DIM, font=font)
+            else:
+                # Unauffällig, solange es reicht; sonst in der Ampelfarbe
+                for (part, part_level), x, anchor in ((speed[0], px(11), "w"), (speed[1], self.w - px(11), "e")):
+                    c.create_text(x, px(53), text=part, anchor=anchor, font=font,
+                                  fill=DIM if part_level in ("good", "idle") else COLORS[part_level])
 
     # ---- Menü und Einstellungen
     monitors = staticmethod(monitor_rects)
@@ -722,6 +783,26 @@ class Overlay:
         self.cfg.adaptive = on
         self.save()
 
+    def set_speed(self, on):
+        self.cfg.speed = on
+        self.tester.configure(speed=on)
+        if not on:
+            self.net.speeds.clear()
+        self.set_size(self.cfg.size)             # Fenster eine Zeile höher oder niedriger
+
+    def set_speed_minutes(self, minutes):
+        self.cfg.speed_minutes = minutes
+        self.tester.configure(minutes=minutes)
+        self.save()
+
+    def set_web(self, on):
+        self.cfg.web = on
+        self.tester.configure(web=on)
+        if not on:
+            self.net.add_web(None)
+            self.net.web_fails = 0
+        self.save()
+
     def set_opacity(self, value):
         self.cfg.opacity = value
         self.root.attributes("-alpha", value / 100)
@@ -730,7 +811,7 @@ class Overlay:
 
     def _apply_size(self, value):
         self.cfg.size = value
-        self.w, self.h = self.zoom(WIDTH), self.zoom(HEIGHT)
+        self.w, self.h = self.zoom(WIDTH), self.zoom(self.height)
         self.canvas.configure(width=self.w, height=self.h)
         self._drawn = None
 
@@ -762,6 +843,7 @@ class Overlay:
 
     def quit(self):
         self.pinger.stop()
+        self.tester.stop()
         self.tray.close()
         self.root.destroy()
 
