@@ -35,8 +35,8 @@ Am meisten nervt dabei das Raten. Warten oder neu laden? Die große Mail jetzt n
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/bilder/szene-gut.png" alt="Desktop mit grünem Streifen am rechten Rand und Overlay mit 66 ms"></td>
-    <td width="50%"><img src="docs/bilder/szene-funkloch.png" alt="Desktop mit rotem Streifen am rechten Rand und Overlay mit der Meldung keine Antwort"></td>
+    <td width="50%"><img src="docs/bilder/szene-gut.png" alt="Desktop mit grünem Rahmen links, oben und rechts und Overlay mit 66 ms"></td>
+    <td width="50%"><img src="docs/bilder/szene-funkloch.png" alt="Desktop mit rotem Rahmen links, oben und rechts und Overlay mit der Meldung keine Antwort"></td>
   </tr>
   <tr>
     <td align="center"><b>Alles gut:</b> Streifen und Overlay sind grün</td>
@@ -71,7 +71,7 @@ Du kannst es frei verschieben, am Rand größer oder kleiner ziehen und auf Wuns
 
 Wer keine Zahl braucht, nimmt nur die Farbe. Der Streifen liegt rechts, links oder oben am Bildschirmrand oder als Rahmen links, oben und rechts zugleich. Er ist 1 bis 16 Pixel breit und lässt jeden Klick an das Programm darunter durch.
 
-<p align="center"><img src="docs/bilder/streifen.svg" alt="Animation: Der Streifen wechselt weich von Grün über Gelb und Orange zu Rot und pulsiert im Funkloch" width="90%"></p>
+<p align="center"><img src="docs/bilder/streifen.svg" alt="Animation: Der Streifen als Rahmen wechselt weich von Grün über Gelb und Orange zu Rot und pulsiert im Funkloch" width="90%"></p>
 
 Pulsierendes Rot heißt Funkloch, ruhiges Rot heißt sehr langsam oder viel Verlust.
 
