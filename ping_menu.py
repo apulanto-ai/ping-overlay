@@ -24,7 +24,7 @@ WARN, BAD = "#ff9f43", "#ff6b6d"
 MENU_WIDTH, SIDE_WIDTH, CARD_WIDTH, INSET = 276, 184, 500, 18      # bei 100 % Skalierung
 
 SHOW_NAMES = (("overlay", "Fenster"), ("strip", "Streifen"), ("both", "Beides"))
-SIDE_NAMES = (("left", "Links"), ("top", "Oben"), ("right", "Rechts"))
+SIDE_NAMES = (("left", "Links"), ("top", "Oben"), ("right", "Rechts"), ("frame", "Rahmen"))
 PRESETS = (("1.1.1.1", "Cloudflare"), ("8.8.8.8", "Google"))
 CUSTOM = "custom"
 
@@ -704,8 +704,8 @@ class SettingsWindow:
         app, cfg = self.app, self.app.cfg
         self._intro(page, lambda: self._shown_note("strip", "Der farbige Streifen am Bildschirmrand. Klicks gehen immer durch."))
         for title, text, name, options in (
-                ("An welchem Rand?", "Der Streifen erscheint auf dem Hauptbildschirm.", "strip_side", SIDE_NAMES),
-                ("Breite", "Schmal bleibt unauffällig, breit fällt eher ins Auge.", "strip_width", [(v, f"{v} Pixel") for v in pc.STRIP_WIDTHS]),
+                ("An welchem Rand?", "Der Streifen erscheint auf dem Hauptbildschirm. Rahmen heißt links, oben und rechts.", "strip_side", SIDE_NAMES),
+                ("Breite", "Schmal bleibt unauffällig, breit fällt eher ins Auge.", "strip_width", [(v, f"{v} px") for v in pc.STRIP_WIDTHS]),
                 ("Deckkraft", "Je kleiner der Wert, desto unauffälliger ist der Streifen.", "strip_opacity",
                  [(v, f"{v} %") for v in sorted(pc.STRIP_OPACITIES)])):
             self._choice(page, title, text, options, lambda n=name: getattr(cfg, n),

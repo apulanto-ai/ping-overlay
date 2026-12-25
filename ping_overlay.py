@@ -321,7 +321,10 @@ class Tray(threading.Thread):
 
 # ---------------------------------------------------------------- Streifen
 class Strip:
-    """Schmaler Farbstreifen am Bildschirmrand, immer durchklickbar."""
+    """Schmaler Farbstreifen am Bildschirmrand, immer durchklickbar.
+
+    Als Rahmen besteht er aus drei Fenstern (links, oben, rechts), sonst wird nur das erste benutzt.
+    """
 
     def __init__(self, root, cfg):
         self.cfg = cfg
@@ -329,42 +332,59 @@ class Strip:
         self.color = COLORS["idle"]
         self.shown = False
         self._pulsing = False
-        self.win = tk.Toplevel(root, bg=COLORS["idle"])
-        self.win.withdraw()
-        self.win.title(APP_NAME + " Streifen")
-        self.win.overrideredirect(True)
-        self.win.attributes("-topmost", True)
+        self.wins = []
+        for _ in range(3):
+            win = tk.Toplevel(root, bg=COLORS["idle"])
+            win.withdraw()
+            win.title(APP_NAME + " Streifen")
+            win.overrideredirect(True)
+            win.attributes("-topmost", True)
+            self.wins.append(win)
+        self.used = []                  # gerade sichtbare Teile
 
     @property
-    def hwnd(self):
-        return GetAncestor(self.win.winfo_id(), 2)
+    def hwnds(self):
+        return [GetAncestor(win.winfo_id(), 2) for win in self.wins]
 
     def show(self, shown):
         self.shown = shown
         if shown:
             self.refresh()
-            self.win.deiconify()
-            self.win.update_idletasks()
-            self.refresh()
         else:
-            self.win.withdraw()
+            for win in self.wins:
+                win.withdraw()
+            self.used = []
 
     def refresh(self):
         """Lage, Stil und Vordergrund nachziehen (Taskleiste, Auflösung oder Einstellung geändert)."""
-        x, y, w, h = pc.strip_rect(self.cfg.strip_side, self.cfg.strip_width, work_area())
-        win = self.win
-        if (x, y, w, h) != (win.winfo_x(), win.winfo_y(), win.winfo_width(), win.winfo_height()):
-            win.geometry(f"{w}x{h}+{x}+{y}")
-            win.update_idletasks()
-        style_window(self.hwnd, True, self.cfg.strip_opacity)
-        if not self._pulsing:
-            set_alpha(self.hwnd, self.cfg.strip_opacity)
-        SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_KEEP)
+        rects = pc.strip_rects(self.cfg.strip_side, self.cfg.strip_width, work_area())
+        used = self.wins[:len(rects)]
+        for win in self.wins[len(rects):]:
+            if win in self.used:
+                win.withdraw()
+        for win, (x, y, w, h) in zip(used, rects):
+            if win not in self.used:
+                win.deiconify()
+                win.update_idletasks()
+            if (x, y, w, h) != (win.winfo_x(), win.winfo_y(), win.winfo_width(), win.winfo_height()):
+                win.geometry(f"{w}x{h}+{x}+{y}")
+                win.update_idletasks()
+            hwnd = GetAncestor(win.winfo_id(), 2)
+            style_window(hwnd, True, self.cfg.strip_opacity)
+            if not self._pulsing:
+                set_alpha(hwnd, self.cfg.strip_opacity)
+            SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_KEEP)
+        self.used = used
+
+    def _alpha(self, percent):
+        for win in self.used:
+            set_alpha(GetAncestor(win.winfo_id(), 2), percent)
 
     def set_state(self, color, dead):
         if color != self.color:
             self.color = color
-            self.win.configure(bg=color)
+            for win in self.wins:
+                win.configure(bg=color)
         self.dead = dead
         if dead and self.shown and not self._pulsing:
             self._pulsing = True
@@ -376,10 +396,10 @@ class Strip:
         # Am Ende noch bis zur vollen Deckkraft ausschwingen, damit nichts springt
         if not self.shown or (not self.dead and wave > 0.95):
             self._pulsing = False
-            set_alpha(self.hwnd, self.cfg.strip_opacity)
+            self._alpha(self.cfg.strip_opacity)
             return
-        set_alpha(self.hwnd, self.cfg.strip_opacity * (0.3 + 0.7 * wave))
-        self.win.after(50, self._pulse, start)
+        self._alpha(self.cfg.strip_opacity * (0.3 + 0.7 * wave))
+        self.wins[0].after(50, self._pulse, start)
 
 
 # ---------------------------------------------------------------- Overlay
@@ -506,7 +526,7 @@ class Overlay:
                 self.apply_style()
             else:
                 self.root.withdraw()
-        if before and IsWindow(before) and GetForegroundWindow() in (self.hwnd, self.strip.hwnd):
+        if before and IsWindow(before) and GetForegroundWindow() in (self.hwnd, *self.strip.hwnds):
             SetForegroundWindow(before)
 
     def set_hidden(self, hidden):

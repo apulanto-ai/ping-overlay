@@ -249,9 +249,18 @@ class ZiehenTest(unittest.TestCase):
 class StreifenTest(unittest.TestCase):
     def test_lage(self):
         area = (0, 0, 1920, 1020)
-        self.assertEqual(pc.strip_rect("right", 6, area), (1914, 0, 6, 1020))
-        self.assertEqual(pc.strip_rect("left", 6, area), (0, 0, 6, 1020))
-        self.assertEqual(pc.strip_rect("top", 6, area), (0, 0, 1920, 6))
+        self.assertEqual(pc.strip_rects("right", 6, area), [(1914, 0, 6, 1020)])
+        self.assertEqual(pc.strip_rects("left", 6, area), [(0, 0, 6, 1020)])
+        self.assertEqual(pc.strip_rects("top", 6, area), [(0, 0, 1920, 6)])
+
+    def test_rahmen(self):
+        area = (100, 50, 1920, 1020)
+        self.assertEqual(pc.strip_rects("frame", 2, area),
+                         [(100, 50, 1820, 2), (100, 52, 2, 968), (1918, 52, 2, 968)])
+        # Die drei Teile überlappen sich nicht und füllen genau den Rand
+        rects = pc.strip_rects("frame", 6, area)
+        cells = [(x + i, y + j) for x, y, w, h in rects for i in range(w) for j in range(0, h, 97)]
+        self.assertEqual(len(cells), len(set(cells)))
 
 
 class SettingsTest(unittest.TestCase):

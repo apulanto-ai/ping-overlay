@@ -12,7 +12,7 @@ from collections import deque
 from ctypes import wintypes
 from dataclasses import asdict, dataclass
 
-VERSION = "1.0.8"
+VERSION = "1.0.9"
 TIMEOUT_MS = 3000        # im Zug kommen auch sehr späte Antworten vor
 WINDOW = 30              # so viele Messungen zählen für Verlust und Balken
 DEFAULT_TARGET = "1.1.1.1"
@@ -21,8 +21,8 @@ SMOOTH = (5, 15, 30, 60)      # über so viele Sekunden werden Zahl und Farbe be
 OPACITIES = (100, 85, 70, 55)
 SIZES = (75, 100, 125, 150, 200)      # Schnellwahl der Größe im Menü, in Prozent
 SHOW = ("overlay", "strip", "both")   # was angezeigt wird
-STRIP_SIDES = ("right", "left", "top")
-STRIP_WIDTHS = (3, 6, 10, 16)         # echte Bildschirmpixel
+STRIP_SIDES = ("right", "left", "top", "frame")   # frame: links, oben und rechts
+STRIP_WIDTHS = (1, 2, 3, 6, 10, 16)         # echte Bildschirmpixel
 STRIP_OPACITIES = (100, 70, 40, 20)
 SIZE_MIN, SIZE_MAX = 60, 400          # Grenzen beim stufenlosen Ziehen
 
@@ -439,12 +439,20 @@ def drag_size(edge, w, h, dx, dy, base_w, base_h):
     return round(max(SIZE_MIN, min(SIZE_MAX, max(factors) * 100)), 1)
 
 
-def strip_rect(side, width, area):
-    """(x, y, Breite, Höhe) des Streifens am Rand der Arbeitsfläche (links, oben, rechts, unten)."""
+def strip_rects(side, width, area):
+    """Liste von (x, y, Breite, Höhe) für den Streifen am Rand der Arbeitsfläche (links, oben, rechts, unten).
+
+    "frame" ist ein umgedrehtes U aus drei Teilen. Die Seiten beginnen unter dem oberen Teil,
+    damit sich nichts überlappt und die Ecken nicht dunkler werden.
+    """
     left, top, right, bottom = area
+    if side == "frame":
+        return [(left, top, right - left, width),
+                (left, top + width, width, bottom - top - width),
+                (right - width, top + width, width, bottom - top - width)]
     if side == "top":
-        return left, top, right - left, width
-    return (left if side == "left" else right - width), top, width, bottom - top
+        return [(left, top, right - left, width)]
+    return [((left if side == "left" else right - width), top, width, bottom - top)]
 
 
 def nearest_monitor(x, y, w, h, monitors):

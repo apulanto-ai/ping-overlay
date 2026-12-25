@@ -69,7 +69,7 @@ Du kannst es frei verschieben, am Rand größer oder kleiner ziehen und auf Wuns
 
 ### Der Streifen
 
-Wer keine Zahl braucht, nimmt nur die Farbe. Der Streifen liegt rechts, links oder oben am Bildschirmrand und lässt jeden Klick an das Programm darunter durch.
+Wer keine Zahl braucht, nimmt nur die Farbe. Der Streifen liegt rechts, links oder oben am Bildschirmrand oder als Rahmen links, oben und rechts zugleich. Er ist 1 bis 16 Pixel breit und lässt jeden Klick an das Programm darunter durch.
 
 <p align="center"><img src="docs/bilder/streifen.svg" alt="Animation: Der Streifen wechselt weich von Grün über Gelb und Orange zu Rot und pulsiert im Funkloch" width="90%"></p>
 
@@ -121,7 +121,7 @@ Alles Weitere steht unter **Einstellungen …** und wirkt sofort:
 | **Anzeige** | Was zu sehen ist, wie ruhig es wirkt, ob sich die Farbgrenzen anpassen |
 | **Messung** | Ziel (Cloudflare, Google oder eine eigene Adresse) und Abstand der Pings |
 | **Fenster** | Größe, Deckkraft, Klicks durchlassen, Platz zurücksetzen |
-| **Streifen** | Rand, Breite, Deckkraft |
+| **Streifen** | Rand oder Rahmen, Breite (1 bis 16 Pixel), Deckkraft |
 | **Programm** | Mit Windows starten (anfangs aus; wird der Ordner verschoben, danach neu einschalten) |
 
 Ein zweiter Doppelklick auf die Datei blendet eine ausgeblendete Anzeige wieder ein. Einstellungen und ein Fehlerprotokoll liegen in `%APPDATA%\PingOverlay\`.
@@ -163,6 +163,7 @@ Dieses Projekt ist im Gespräch entstanden. **apulanto** hatte die Idee, traf di
 | 1.0.6 | 130 ms sollen noch grün sein | Farbskala verschoben |
 | 1.0.7 | Bei sehr guten Werten sollen sich die Grenzen anpassen | Farbskala lernt, was gerade normal ist |
 | 1.0.8 | Das Menü soll professioneller und verständlicher werden | Kurzes Menü und eigenes Einstellungsfenster |
+| 1.0.9 | Der Streifen soll wie ein umgedrehtes U um den Bildschirm laufen, gern noch schmaler | Rahmen links, oben und rechts, Breite ab 1 Pixel |
 
 Am meisten half das Messen: Für die ruhigere Anzeige wurde eine Minute echter Pings aufgezeichnet. Der Wert sprang ständig zwischen etwa 50 und 135 ms und damit über die damalige Grenze zwischen Grün und Gelb. Daraus entstanden der mittlere Wert und die fließenden Farben.
 
