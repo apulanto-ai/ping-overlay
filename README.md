@@ -114,7 +114,7 @@ Danach im Ordner `Ping Overlay.pyw` doppelklicken. Neben der Uhr erscheint ein f
 
 Alles Weitere steht unter **Einstellungen …** und wirkt sofort:
 
-<p align="center"><img src="docs/bilder/einstellungen.png" alt="Einstellungsfenster mit den Bereichen Anzeige, Messung, Fenster, Streifen und Programm" width="90%"></p>
+<p align="center"><img src="docs/bilder/einstellungen.png" alt="Einstellungsfenster, Bereich Streifen: Rand mit Links, Oben, Rechts oder Rahmen, Breite von 1 bis 16 Pixel, Deckkraft" width="90%"></p>
 
 | Bereich | Was du dort einstellst |
 |---|---|
