@@ -142,7 +142,7 @@ flowchart LR
 | `ping_core.py` | Ping, Statistik, Farbskala, Einstellungen; ohne Oberfläche |
 | `ping_overlay.py` | Overlay, Streifen, Tray-Symbol |
 | `ping_menu.py` | Menü und Einstellungsfenster, selbst gezeichnet |
-| `test_*.py` | 48 automatische Tests: `python -m unittest` |
+| `test_*.py` | 49 automatische Tests: `python -m unittest` |
 
 - **Schlank:** nur die Python-Standardbibliothek. Gemessen wird direkt über die Windows-Funktion `IcmpSendEcho`, ohne `ping.exe` und ohne Adminrechte.
 - **Sparsam:** Das Overlay brauchte im Test unter 1 % CPU und rund 34 MB RAM. Der Datenverbrauch liegt geschätzt bei 0,5 bis 1 MB pro Stunde.
